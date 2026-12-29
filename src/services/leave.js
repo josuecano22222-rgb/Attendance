@@ -21,7 +21,7 @@ export function getEmployee(db, id) {
 export function getLeaveType(db, id) {
   const t = db.prepare('SELECT * FROM leave_types WHERE id = ?').get(Number(id));
   if (!t) throw notFound('Leave type not found');
-  return t;
+  return attachLeaveTypeScope(db, t);
 }
 export function getApplication(db, id) {
   const a = db.prepare('SELECT * FROM leave_applications WHERE id = ?').get(Number(id));
@@ -57,6 +57,110 @@ export function maritalEligibilityError(emp, type) {
   if (emp.marital_status !== elig) return `This leave type is only available to ${elig.toLowerCase()} employees`;
   return null;
 }
+
+// ---------- leave-type audience (who the type is assigned to) ----------
+/**
+ * A leave type's audience is structured as:
+ *   { employeeIds: number[], departmentIds: number[], maritalEligibility: 'Any'|'Single'|'Married' }
+ * An empty employee/department list means "no restriction on that dimension" and
+ * maritalEligibility 'Any' means no marital restriction. Every restriction that IS set
+ * must be met (they combine). A listed department includes its sub-departments.
+ * Stored relationally in leave_type_employees / leave_type_departments (schema v3).
+ */
+
+/** Attaches employee_ids / department_ids / eligibility / scope to a leave-type row. */
+export function attachLeaveTypeScope(db, type) {
+  if (!type) return type;
+  const employeeIds = db.prepare('SELECT employee_id FROM leave_type_employees WHERE leave_type_id = ? ORDER BY employee_id').all(type.id).map((r) => Number(r.employee_id));
+  const departmentIds = db.prepare('SELECT department_id FROM leave_type_departments WHERE leave_type_id = ? ORDER BY department_id').all(type.id).map((r) => Number(r.department_id));
+  type.employee_ids = employeeIds;
+  type.department_ids = departmentIds;
+  type.eligibility = { employeeIds: [...employeeIds], departmentIds: [...departmentIds], maritalEligibility: type.marital_eligibility ?? 'Any' };
+  type.scope = type.eligibility;
+  return type;
+}
+
+/** Scopes for every leave type in one pass: Map<leaveTypeId, {employeeIds, departmentIds, maritalEligibility}>. */
+export function leaveTypeScopes(db) {
+  const map = new Map();
+  for (const t of db.prepare('SELECT id, marital_eligibility FROM leave_types').all()) {
+    map.set(Number(t.id), { employeeIds: [], departmentIds: [], maritalEligibility: t.marital_eligibility ?? 'Any' });
+  }
+  for (const r of db.prepare('SELECT leave_type_id, employee_id FROM leave_type_employees ORDER BY employee_id').all()) {
+    map.get(Number(r.leave_type_id))?.employeeIds.push(Number(r.employee_id));
+  }
+  for (const r of db.prepare('SELECT leave_type_id, department_id FROM leave_type_departments ORDER BY department_id').all()) {
+    map.get(Number(r.leave_type_id))?.departmentIds.push(Number(r.department_id));
+  }
+  return map;
+}
+
+/** The scope carried by a type row (already-attached arrays/objects win; otherwise read the join tables). */
+function scopeOfType(db, type) {
+  const maritalEligibility = type?.marital_eligibility ?? type?.eligibility?.maritalEligibility ?? type?.scope?.maritalEligibility ?? 'Any';
+  let employeeIds = type?.employee_ids ?? type?.eligibility?.employeeIds ?? type?.employeeIds;
+  let departmentIds = type?.department_ids ?? type?.eligibility?.departmentIds ?? type?.departmentIds;
+  if ((employeeIds === undefined || departmentIds === undefined) && db && type?.id != null) {
+    const attached = attachLeaveTypeScope(db, { id: type.id });
+    employeeIds = employeeIds ?? attached.employee_ids;
+    departmentIds = departmentIds ?? attached.department_ids;
+  }
+  return { employeeIds: [...new Set((employeeIds ?? []).map(Number))], departmentIds: [...new Set((departmentIds ?? []).map(Number))], maritalEligibility };
+}
+
+/** Department ids plus all their descendants (a listed department includes its sub-departments). */
+export function departmentSubtreeIds(db, departmentIds) {
+  const children = new Map();
+  for (const d of db.prepare('SELECT id, parent_id FROM departments').all()) {
+    if (d.parent_id != null) {
+      if (!children.has(Number(d.parent_id))) children.set(Number(d.parent_id), []);
+      children.get(Number(d.parent_id)).push(Number(d.id));
+    }
+  }
+  const seen = new Set();
+  const stack = [...(departmentIds ?? [])].map(Number);
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const c of children.get(id) ?? []) stack.push(c);
+  }
+  return seen;
+}
+
+function assignedNames(db, table, ids, label) {
+  if (!db || !ids?.length) return '';
+  const marks = ids.map(() => '?').join(',');
+  const rows = table === 'employees'
+    ? db.prepare(`SELECT first_name, last_name FROM employees WHERE id IN (${marks})`).all(...ids)
+    : db.prepare(`SELECT name_en FROM departments WHERE id IN (${marks})`).all(...ids);
+  return rows.map((r) => (label === 'employee' ? `${r.first_name} ${r.last_name}`.trim() : r.name_en)).filter(Boolean).join(', ');
+}
+
+/**
+ * Full audience eligibility of a leave type for an employee: assigned-employee list,
+ * assigned-department list (including sub-departments) and marital status. Each set
+ * restriction must pass. Returns an error message, or null when eligible.
+ */
+export function leaveTypeEligibilityError(db, emp, type) {
+  if (!emp || !type) return 'Choose an employee and a leave type';
+  const scope = scopeOfType(db, type);
+  if (scope.employeeIds.length && !scope.employeeIds.includes(Number(emp.id))) {
+    const names = assignedNames(db, 'employees', scope.employeeIds, 'employee');
+    return `This leave type is only available to assigned employees${names ? ` (${names})` : ''}, and ${emp.first_name} is not assigned to it`;
+  }
+  if (scope.departmentIds.length) {
+    const allowed = db ? departmentSubtreeIds(db, scope.departmentIds) : new Set(scope.departmentIds);
+    if (!allowed.has(Number(emp.department_id))) {
+      const names = assignedNames(db, 'departments', scope.departmentIds, 'department');
+      return `This leave type is only available to assigned departments${names ? ` (${names})` : ''}, and ${emp.first_name} is not in an assigned department`;
+    }
+  }
+  return maritalEligibilityError(emp, type);
+}
+
+export const eligibilityError = leaveTypeEligibilityError;
+export const isEligibleForLeaveType = (db, emp, type) => !leaveTypeEligibilityError(db, emp, type);
 
 /** Mandatory holidays (optional holidays do not remove days) from the employee's list. */
 export function holidayDates(db, emp, from, to) {
@@ -116,6 +220,7 @@ export function pendingDays(db, employeeId, leaveTypeId, excludeId = 0) {
 
 export function leaveSummary(db, employeeId) {
   const emp = getEmployee(db, employeeId);
+  const scopes = leaveTypeScopes(db);
   const types = db.prepare('SELECT * FROM leave_types WHERE is_active = 1 ORDER BY name_en').all();
   return types.map((t) => {
     const s = db
@@ -130,14 +235,22 @@ export function leaveSummary(db, employeeId) {
       )
       .get(emp.id, t.id);
     const pending = pendingDays(db, emp.id, t.id);
+    const scope = scopes.get(Number(t.id)) ?? { employeeIds: [], departmentIds: [], maritalEligibility: t.marital_eligibility ?? 'Any' };
+    const scopedType = { ...t, employee_ids: scope.employeeIds, department_ids: scope.departmentIds };
+    const eligError = leaveTypeEligibilityError(db, emp, scopedType);
     const maritalError = maritalEligibilityError(emp, t);
     return {
       leaveTypeId: t.id,
       nameEn: t.name_en,
       nameAr: t.name_ar,
       color: t.color,
-      maritalEligibility: t.marital_eligibility ?? 'Any',
-      eligible: !maritalError,
+      maritalEligibility: scope.maritalEligibility,
+      employeeIds: scope.employeeIds,
+      departmentIds: scope.departmentIds,
+      eligibility: scope,
+      scope,
+      eligible: !eligError,
+      eligibilityError: eligError,
       maritalError,
       isLwp: !!t.is_lwp,
       total: s.total,
@@ -147,7 +260,7 @@ export function leaveSummary(db, employeeId) {
       pending,
       balance: s.balance,
       available: s.balance - pending,
-      selectable: !maritalError && (s.balance > 0 || !!t.is_lwp),
+      selectable: !eligError && (s.balance > 0 || !!t.is_lwp),
     };
   });
 }
@@ -186,8 +299,8 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   if (!type.is_active) errors.push('This leave type is inactive');
   if (errors.length) return { errors, warnings, emp, type };
 
-  const maritalError = maritalEligibilityError(emp, type);
-  if (maritalError) errors.push(maritalError);
+  const eligibilityError = leaveTypeEligibilityError(db, emp, type);
+  if (eligibilityError) errors.push(eligibilityError);
   if (from < emp.joining_date) errors.push('Leave cannot start before the joining date');
   if (emp.relieving_date && to > emp.relieving_date) errors.push('Leave cannot run past the relieving date');
   if (mode === 'submit') {
@@ -453,21 +566,89 @@ const TYPE_FIELDS = {
   encashable: 'encashable', color: 'color', icon: 'icon', isActive: 'is_active', maritalEligibility: 'marital_eligibility',
 };
 
+/** Flat view of a leave-type input: a nested `eligibility`/`scope` object fills any flat fields it carries. */
+function effectiveTypeRaw(raw) {
+  const eff = { ...(raw ?? {}) };
+  const structured = (raw?.eligibility && typeof raw.eligibility === 'object' ? raw.eligibility : raw?.scope && typeof raw.scope === 'object' ? raw.scope : null);
+  if (structured) {
+    if (eff.maritalEligibility === undefined && structured.maritalEligibility !== undefined) eff.maritalEligibility = structured.maritalEligibility;
+    if (eff.maritalEligibility === undefined && structured.marital !== undefined) eff.maritalEligibility = structured.marital;
+  }
+  return eff;
+}
+
+function idList(value, label) {
+  if (value === undefined) return undefined;
+  if (value === null) return [];
+  if (!Array.isArray(value)) throw bad(`${label} must be a list of ids`);
+  const ids = [];
+  for (const item of value) {
+    const rawId = item && typeof item === 'object' ? item.id ?? item.employeeId ?? item.departmentId : item;
+    const n = Number(rawId);
+    if (!Number.isInteger(n) || n <= 0) throw bad(`Invalid ${label} id`);
+    if (!ids.includes(n)) ids.push(n);
+  }
+  return ids;
+}
+
+/**
+ * Reads the employee/department assignment lists from an input, accepting the flat
+ * fields (employeeIds / departmentIds) or a structured eligibility/scope object
+ * ({ employeeIds, departmentIds } / { employees, departments }). `undefined` means
+ * "not mentioned" (keep the current assignment on update); [] means "clear it".
+ */
+function scopeInput(raw) {
+  const structured = (raw?.eligibility && typeof raw.eligibility === 'object' ? raw.eligibility : raw?.scope && typeof raw.scope === 'object' ? raw.scope : {});
+  const pick = (...vals) => vals.find((v) => v !== undefined);
+  return {
+    employeeIds: idList(pick(raw?.employeeIds, raw?.eligibleEmployeeIds, raw?.applicableEmployeeIds, raw?.assignedEmployeeIds, structured.employeeIds, structured.employees, raw?.employees), 'employee'),
+    departmentIds: idList(pick(raw?.departmentIds, raw?.eligibleDepartmentIds, raw?.applicableDepartmentIds, raw?.assignedDepartmentIds, structured.departmentIds, structured.departments, raw?.departments), 'department'),
+  };
+}
+
+/** Resolves the scope to store, validating that every referenced employee/department exists. */
+function resolveScope(db, raw, baseType = null) {
+  const input = scopeInput(raw);
+  const baseScope = baseType ? scopeOfType(db, baseType) : { employeeIds: [], departmentIds: [] };
+  const employeeIds = input.employeeIds !== undefined ? input.employeeIds : baseScope.employeeIds;
+  const departmentIds = input.departmentIds !== undefined ? input.departmentIds : baseScope.departmentIds;
+  for (const id of employeeIds) {
+    if (!db.prepare('SELECT 1 FROM employees WHERE id = ?').get(id)) throw bad(`Employee ${id} not found`);
+  }
+  for (const id of departmentIds) {
+    if (!db.prepare('SELECT 1 FROM departments WHERE id = ?').get(id)) throw bad(`Department ${id} not found`);
+  }
+  return { employeeIds, departmentIds };
+}
+
+function replaceScope(db, leaveTypeId, scope) {
+  db.prepare('DELETE FROM leave_type_employees WHERE leave_type_id = ?').run(leaveTypeId);
+  db.prepare('DELETE FROM leave_type_departments WHERE leave_type_id = ?').run(leaveTypeId);
+  const insEmp = db.prepare('INSERT INTO leave_type_employees (leave_type_id, employee_id) VALUES (?, ?)');
+  for (const id of scope.employeeIds) insEmp.run(leaveTypeId, id);
+  const insDept = db.prepare('INSERT INTO leave_type_departments (leave_type_id, department_id) VALUES (?, ?)');
+  for (const id of scope.departmentIds) insDept.run(leaveTypeId, id);
+}
+
 function typeValues(raw, base = {}) {
-  const v = { ...base };
-  if (raw.nameEn !== undefined) v.name_en = String(raw.nameEn).trim().slice(0, 120);
-  if (raw.nameAr !== undefined) v.name_ar = String(raw.nameAr).trim().slice(0, 120);
+  const eff = effectiveTypeRaw(raw);
+  const v = {};
+  for (const col of ['name_en', 'name_ar', ...Object.values(TYPE_FIELDS)]) {
+    if (base[col] !== undefined) v[col] = base[col];
+  }
+  if (eff.nameEn !== undefined) v.name_en = String(eff.nameEn).trim().slice(0, 120);
+  if (eff.nameAr !== undefined) v.name_ar = String(eff.nameAr).trim().slice(0, 120);
   for (const [k, col] of Object.entries(TYPE_FIELDS)) {
-    if (raw[k] === undefined) continue;
-    if (['isLwp', 'isOptional', 'isCompensatory', 'includeHolidays', 'allowNegative', 'allowHalfDay', 'carryForward', 'earnedLeave', 'encashable', 'isActive'].includes(k)) v[col] = raw[k] ? 1 : 0;
+    if (eff[k] === undefined) continue;
+    if (['isLwp', 'isOptional', 'isCompensatory', 'includeHolidays', 'allowNegative', 'allowHalfDay', 'carryForward', 'earnedLeave', 'encashable', 'isActive'].includes(k)) v[col] = eff[k] ? 1 : 0;
     else if (k === 'maritalEligibility') {
-      const elig = String(raw[k] ?? 'Any').trim();
+      const elig = String(eff[k] ?? 'Any').trim();
       if (!['Any', 'Single', 'Married'].includes(elig)) throw bad('Marital eligibility must be Any, Single or Married');
       v[col] = elig;
     }
-    else if (['color', 'icon', 'earnedFrequency'].includes(k)) v[col] = String(raw[k]).slice(0, 40);
+    else if (['color', 'icon', 'earnedFrequency'].includes(k)) v[col] = String(eff[k]).slice(0, 40);
     else {
-      const n = Number(raw[k]);
+      const n = Number(eff[k]);
       if (!Number.isFinite(n) || n < 0) throw bad(`${k} must be a number of 0 or more`);
       v[col] = n;
     }
@@ -481,23 +662,36 @@ function typeValues(raw, base = {}) {
 
 export const leaveTypeService = {
   list(db) {
-    return db.prepare('SELECT * FROM leave_types ORDER BY name_en').all();
+    const scopes = leaveTypeScopes(db);
+    return db.prepare('SELECT * FROM leave_types ORDER BY name_en').all().map((t) => {
+      const scope = scopes.get(Number(t.id)) ?? { employeeIds: [], departmentIds: [], maritalEligibility: t.marital_eligibility ?? 'Any' };
+      t.employee_ids = scope.employeeIds;
+      t.department_ids = scope.departmentIds;
+      t.eligibility = scope;
+      t.scope = scope;
+      return t;
+    });
   },
   create(db, raw) {
     return transaction(db, () => {
       const v = typeValues(raw, { name_ar: '' });
+      const scope = resolveScope(db, raw, null);
       if (db.prepare('SELECT 1 FROM leave_types WHERE name_en = ?').get(v.name_en)) throw conflict(`Leave type "${v.name_en}" already exists`);
       const cols = Object.keys(v);
       const r = db.prepare(`INSERT INTO leave_types (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => v[c]));
-      return getLeaveType(db, r.lastInsertRowid);
+      const id = Number(r.lastInsertRowid);
+      replaceScope(db, id, scope);
+      return getLeaveType(db, id);
     });
   },
   update(db, id, raw) {
     return transaction(db, () => {
       const cur = getLeaveType(db, id);
       const v = typeValues(raw, cur);
+      const scope = resolveScope(db, raw, cur);
       const cols = Object.keys(v).filter((c) => c !== 'id');
       db.prepare(`UPDATE leave_types SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => v[c]), cur.id);
+      replaceScope(db, cur.id, scope);
       return getLeaveType(db, cur.id);
     });
   },
@@ -613,8 +807,8 @@ export const policyService = {
 /**
  * Per-row amounts for a policy over a period. Pro-rated from the joining date when the
  * employee joins mid-period. Married employees get the married amount where a row has
- * one. Leave types the employee is not eligible for (marital status) are not allocated:
- * they are listed in `skipped` instead of `rows`.
+ * one. Leave types whose audience (assigned employees / departments / marital status)
+ * does not include the employee are not allocated: they are listed in `skipped`.
  */
 export function policyPlan(db, emp, policy, fromDate, toDate) {
   const start = emp.joining_date > fromDate ? emp.joining_date : fromDate;
@@ -624,11 +818,18 @@ export function policyPlan(db, emp, policy, fromDate, toDate) {
     `SELECT r.leave_type_id, r.annual_allocation, r.annual_allocation_married, t.marital_eligibility, t.name_en
      FROM leave_policy_rows r JOIN leave_types t ON t.id = r.leave_type_id WHERE r.policy_id = ?`,
   ).all(policy.id);
+  const scopes = leaveTypeScopes(db);
   const out = [];
   const skipped = [];
   for (const r of rows) {
-    if (r.marital_eligibility && r.marital_eligibility !== 'Any' && emp.marital_status !== r.marital_eligibility) {
-      skipped.push({ leaveTypeId: r.leave_type_id, nameEn: r.name_en, maritalEligibility: r.marital_eligibility, reason: `Only available to ${r.marital_eligibility.toLowerCase()} employees` });
+    const scope = scopes.get(Number(r.leave_type_id)) ?? { employeeIds: [], departmentIds: [], maritalEligibility: r.marital_eligibility ?? 'Any' };
+    const typeLike = { id: r.leave_type_id, name_en: r.name_en, marital_eligibility: r.marital_eligibility, employee_ids: scope.employeeIds, department_ids: scope.departmentIds };
+    const eligError = leaveTypeEligibilityError(db, emp, typeLike);
+    if (eligError) {
+      skipped.push({
+        leaveTypeId: r.leave_type_id, nameEn: r.name_en, maritalEligibility: scope.maritalEligibility,
+        employeeIds: scope.employeeIds, departmentIds: scope.departmentIds, eligibility: scope, scope, reason: eligError,
+      });
       continue;
     }
     const base = emp.marital_status === 'Married' && r.annual_allocation_married != null ? r.annual_allocation_married : r.annual_allocation;
@@ -646,8 +847,8 @@ export function policyPlan(db, emp, policy, fromDate, toDate) {
 function insertAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate, leaves, policyAssignmentId = null }) {
   const type = getLeaveType(db, leaveTypeId);
   const emp = getEmployee(db, employeeId);
-  const maritalError = maritalEligibilityError(emp, type);
-  if (maritalError) throw bad(maritalError);
+  const eligError = leaveTypeEligibilityError(db, emp, type);
+  if (eligError) throw bad(eligError);
   if (type.max_leaves_per_period > 0 && leaves > type.max_leaves_per_period) {
     throw bad(`${type.name_en} allows at most ${type.max_leaves_per_period} days per period`);
   }
@@ -776,8 +977,8 @@ export function bulkPreview(db, f) {
     const { eligible, skipped } = eligibleForBulk(db, 'type', f);
     const rows = [];
     for (const e of eligible) {
-      const maritalError = maritalEligibilityError(e, type);
-      if (maritalError) skipped.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), reason: maritalError });
+      const eligError = leaveTypeEligibilityError(db, e, type);
+      if (eligError) skipped.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), reason: eligError });
       else rows.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), amounts: [{ leaveTypeId: type.id, amount: days }] });
     }
     return { mode: 'type', rows, skipped };

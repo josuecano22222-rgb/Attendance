@@ -48,6 +48,7 @@ export function seedDemo(db, clock) {
       { nameEn: 'Casual Leave', nameAr: 'إجازة عارضة', maxLeavesPerPeriod: 8, color: '#f59e0b', allowHalfDay: true },
       { nameEn: 'Unpaid Leave', nameAr: 'إجازة بدون راتب', isLwp: true, color: '#6b7280', allowHalfDay: false },
       { nameEn: 'Family Leave', nameAr: 'إجازة الأسرة', maritalEligibility: 'Married', maxLeavesPerPeriod: 5, color: '#9333ea', allowHalfDay: true },
+      { nameEn: 'Training Leave', nameAr: 'إجازة تدريبية', departmentIds: [ops.id, it.id], maxLeavesPerPeriod: 10, color: '#0f766e', allowHalfDay: true },
     ].map((t) => leave.leaveTypeService.create(db, t));
     const policy = leave.policyService.create(db, clock, {
       name: 'Standard 2027',
@@ -56,6 +57,7 @@ export function seedDemo(db, clock) {
         { leaveTypeId: types[1].id, annual: 6 },
         { leaveTypeId: types[2].id, annual: 8 },
         { leaveTypeId: types[4].id, annual: 5 },
+        { leaveTypeId: types[5].id, annual: 3 },
       ],
     });
     leave.policyService.submit(db, clock, policy.id);

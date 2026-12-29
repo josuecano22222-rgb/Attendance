@@ -41,6 +41,7 @@ One record per employee per day, using these codes (cause shown in the app's sta
 ## Leave
 
 - Leave types can be restricted by **marital status** (`Available to`: Everyone / Single / Married). An employee whose marital status is blank must have it set before they can use a restricted type, and allocations (direct or through a policy) are refused for ineligible employees.
+- Each leave type also has an **audience** that can limit it to one or more **specific employees**, one or more **departments**, and/or a marital status. Leave both lists blank for "everyone" (`Any`). Every set restriction must be met — for example "Operations department + Married" means only married employees in Operations (including its sub-departments) can use it. The rule is enforced consistently: applications are refused with a clear reason, policy allocation skips ineligible rows (reported per row), bulk allocation previews skip ineligible employees, and ineligible types are greyed out in the employee's leave balance. API clients may send either flat fields (`employeeIds`, `departmentIds`, `maritalEligibility`) or a structured object: `eligibility: { employeeIds: [...], departmentIds: [...], maritalEligibility: "Married" }`. Omitting the lists when editing a leave type keeps the current assignment; sending empty lists clears it.
 - A policy row can carry a separate **married allocation**; married employees receive that amount instead of the base amount. Rows the employee is not eligible for are skipped. Neither amount may exceed the leave type maximum.
 - Policies lock their rows after submission (only the name can change); draft policies can be edited or deleted.
 - Approval writes one ledger entry and one `LV` (or `HP` for a half-day) attendance record per counted day, skipping weekly offs and holidays unless the type includes them. Cancelling reverses the ledger entry and restores any record the leave had replaced. Self-approval is blocked when the setting is on.
@@ -53,12 +54,13 @@ Every data table supports search, sorting, column visibility, paging, selection,
 
 ## Upgrading an existing database
 
-Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost.
+Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above.
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (40 tests: day math, ledger, policies,
-                 # marital rules, the ten codes, the v1→v2 migration and the HTTP API)
+    npm test     # Node 22 built-in test runner (49 tests: day math, ledger, policies,
+                 # marital rules, leave-type audiences, the ten codes, the v1→v2
+                 # migration and the HTTP API)
 
 ## Status and placeholders
 

@@ -333,4 +333,22 @@ DROP TABLE attendance;
 ALTER TABLE attendance_new RENAME TO attendance;
 CREATE INDEX idx_attendance_date ON attendance(att_date);
 `,
+// v3: a leave type's audience, structured explicitly. A type may be assigned to specific
+// employees and/or departments (join tables, so referential integrity is enforced by the
+// database) in addition to the marital-status eligibility added in v2. An empty list means
+// "no restriction on that dimension"; restrictions that are set must all be met.
+`
+CREATE TABLE leave_type_employees (
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  PRIMARY KEY (leave_type_id, employee_id)
+);
+CREATE INDEX idx_leave_type_employees_employee ON leave_type_employees(employee_id);
+CREATE TABLE leave_type_departments (
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  department_id INTEGER NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+  PRIMARY KEY (leave_type_id, department_id)
+);
+CREATE INDEX idx_leave_type_departments_department ON leave_type_departments(department_id);
+`,
 ];

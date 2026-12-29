@@ -237,3 +237,10 @@ tr.tt-selected td { background: color-mix(in srgb, var(--leave) 7%, transparent)
 .tt-pager select { padding: 4px 6px; }
 table.tt-view th { text-align: start; width: 38%; color: var(--muted); font-weight: 600; }
 table.tt-view td, table.tt-view th { padding: 7px 8px; border-bottom: 1px solid var(--border); }
+
+/* ---------- leave-type audience pickers ---------- */
+.scope-box { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; margin: 0; min-width: 0; }
+.scope-box legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 6px; }
+.scope-picker { display: grid; gap: 2px; max-height: 190px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 8px; }
+.scope-picker .check { padding: 3px 4px; border-radius: 6px; }
+.scope-picker .check:hover { background: var(--surface); }

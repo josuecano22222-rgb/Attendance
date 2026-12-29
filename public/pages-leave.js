@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs } from './core.js';
 import { ledgerTable } from './pages-people.js';
 
 // ---------- applications board ----------
@@ -83,7 +83,7 @@ export async function pageLeaveNew(m, q) {
     if (!id) { $('#alloc').innerHTML = `<div class="muted">${esc(t('pickEmployee'))}</div>`; return refresh2(); }
     const balances = await get(`/employees/${id}/leave-summary`);
     $('#alloc').innerHTML = `<div class="table-wrap" style="border:none"><table aria-label="${esc(t('allocated'))}"><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>
-      ${balances.map((b) => `<tr data-type="${b.leaveTypeId}" class="${b.selectable ? '' : 'dim'}" style="${b.selectable ? 'cursor:pointer' : ''}" ${b.selectable ? 'tabindex="0"' : ''} title="${esc(b.maritalError ?? '')}"><td><span class="swatch" style="background:${esc(b.color)}"></span>${esc(pick(b.nameEn, b.nameAr))}</td><td class="num">${num(b.total)}</td><td class="num">${num(b.used)}</td><td class="num">${num(b.expired)}</td><td class="num">${num(b.pending)}</td><td class="num" style="font-weight:700;color:${b.available > 0 || b.isLwp ? 'var(--present)' : 'var(--absent)'}">${num(b.available)}</td></tr>`).join('')}
+      ${balances.map((b) => `<tr data-type="${b.leaveTypeId}" class="${b.selectable ? '' : 'dim'}" style="${b.selectable ? 'cursor:pointer' : ''}" ${b.selectable ? 'tabindex="0"' : ''} title="${esc(b.eligibilityError ?? b.maritalError ?? '')}"><td><span class="swatch" style="background:${esc(b.color)}"></span>${esc(pick(b.nameEn, b.nameAr))}</td><td class="num">${num(b.total)}</td><td class="num">${num(b.used)}</td><td class="num">${num(b.expired)}</td><td class="num">${num(b.pending)}</td><td class="num" style="font-weight:700;color:${b.available > 0 || b.isLwp ? 'var(--present)' : 'var(--absent)'}">${num(b.available)}</td></tr>`).join('')}
     </tbody></table></div><div class="small muted">${esc(t('allocated'))}</div>${balances.some((b) => b.eligible === false) ? `<div class="small muted" style="margin-top:6px">${esc(t('maritalRestrictedNote'))}</div>` : ''}`;
     $$('#alloc tr[data-type]').forEach((tr) => {
       const pickType = () => {
@@ -296,15 +296,40 @@ function assignModal(policyId) {
 // ---------- leave types ----------
 export async function pageLeaveTypes(m) {
   const types = await get('/leave-types');
-  const flags = (x) => [x.marital_eligibility && x.marital_eligibility !== 'Any' && `${t('maritalEligibility')}: ${t(x.marital_eligibility === 'Married' ? 'married' : 'single')}`, x.is_lwp && t('isLwp'), x.include_holidays && t('includeHolidays'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf')].filter(Boolean).join(' · ');
+  const scopeOf = (x) => ({
+    employeeIds: (x.employee_ids ?? x.eligibility?.employeeIds ?? []).map(Number),
+    departmentIds: (x.department_ids ?? x.eligibility?.departmentIds ?? []).map(Number),
+  });
+  const shortNames = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '));
+  const flags = (x) => {
+    const s = scopeOf(x);
+    const empNames = s.employeeIds.map((id) => { const e = S.meta.employees.find((r) => r.id === id); return e ? `${e.first_name} ${e.last_name}`.trim() : ''; }).filter(Boolean);
+    const deptNames = s.departmentIds.map((id) => { const d = S.meta.departments.find((r) => r.id === id); return d ? deptName(d) : ''; }).filter(Boolean);
+    return [
+      s.employeeIds.length ? `${t('assignedEmployees')}: ${shortNames(empNames)}` : '',
+      s.departmentIds.length ? `${t('assignedDepartments')}: ${shortNames(deptNames)}` : '',
+      x.marital_eligibility && x.marital_eligibility !== 'Any' && `${t('maritalEligibility')}: ${t(x.marital_eligibility === 'Married' ? 'married' : 'single')}`,
+      x.is_lwp && t('isLwp'), x.include_holidays && t('includeHolidays'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf'),
+    ].filter(Boolean).join(' · ');
+  };
   m.innerHTML = head(t('leaveTypes'), t('leave'), `<button class="btn primary" id="nt">＋ ${esc(t('create'))}</button>`) +
-    `<div class="table-wrap" data-api="/leave-types"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('maxPerPeriod'))}</th><th>${esc(t('maxContinuous'))}</th><th>${esc(t('applicableAfter'))}</th><th>${esc(t('flags'))}</th><th>${esc(t('active'))}</th><th></th></tr></thead><tbody>
+    `<div class="table-wrap" data-api="/leave-types"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('maxPerPeriod'))}</th><th>${esc(t('maxContinuous'))}</th><th>${esc(t('applicableAfter'))}</th><th>${esc(t('leaveTypeAudience'))}</th><th>${esc(t('active'))}</th><th></th></tr></thead><tbody>
     ${types.map((x) => `<tr data-id="${x.id}"><td><span class="swatch" style="background:${esc(x.color)}"></span>${esc(x.name_en)}</td><td dir="rtl">${esc(x.name_ar)}</td><td class="num">${x.max_leaves_per_period || '—'}</td><td class="num">${x.max_continuous_days || '—'}</td><td class="num">${x.applicable_after_days || '—'}</td><td class="small">${esc(flags(x))}</td><td>${x.is_active ? chip('Active') : chip('Inactive')}</td><td class="actions"><button class="btn sm" data-et="${x.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dt="${x.id}">${esc(t('delete'))}</button></td></tr>`).join('')}
     </tbody></table></div>`;
-  const form = (x = {}) => `<form id="tf2" class="form-grid">
+  const picker = (name, rows, labelFn, searchFn, selected) => `
+    <label class="field"><span>${esc(labelFn.__label)}</span>
+      <input type="search" class="scope-q" data-target="${esc(name)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('search'))}">
+      <span class="scope-picker">${rows.length ? rows.map((r) => `<label class="check" data-scope="${esc(name)}" data-search="${esc(norm(searchFn(r)))}"><input type="checkbox" name="${esc(name)}" value="${esc(r.id)}" ${selected.has(Number(r.id)) ? 'checked' : ''}> ${esc(labelFn(r))}</label>`).join('') : `<span class="muted small">${esc(t('noData'))}</span>`}</span>
+    </label>`;
+  const form = (x = {}) => {
+    const curScope = scopeOf(x);
+    const empLabel = (e) => `${e.first_name} ${e.last_name} · ${e.employee_number}`;
+    empLabel.__label = t('assignedEmployees');
+    const deptLabel = (d) => deptName(d);
+    deptLabel.__label = t('assignedDepartments');
+    return `<form id="tf2" class="form-grid">
     ${field(t('nameEn'), `<input name="nameEn" required value="${esc(x.name_en ?? '')}">`, true)}
     ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(x.name_ar ?? '')}">`)}
-    ${field(t('maritalEligibility'), `<select name="maritalEligibility">${opts([{ v: 'Any', l: t('eligAny') }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, x.marital_eligibility ?? 'Any')}</select>`)}
     ${field(t('maxPerPeriod'), `<input type="number" min="0" step="0.5" name="maxLeavesPerPeriod" value="${x.max_leaves_per_period ?? 0}">`)}
     ${field(t('applicableAfter'), `<input type="number" min="0" name="applicableAfterDays" value="${x.applicable_after_days ?? 0}">`)}
     ${field(t('maxContinuous'), `<input type="number" min="0" name="maxContinuousDays" value="${x.max_continuous_days ?? 0}">`)}
@@ -314,14 +339,35 @@ export async function pageLeaveTypes(m) {
     <label class="check"><input type="checkbox" name="allowNegative" ${x.allow_negative ? 'checked' : ''}> ${esc(t('allowNegative'))}</label>
     <label class="check"><input type="checkbox" name="allowHalfDay" ${x.allow_half_day === 0 ? '' : 'checked'}> ${esc(t('allowHalf'))}</label>
     <label class="check"><input type="checkbox" name="isActive" ${x.is_active === 0 ? '' : 'checked'}> ${esc(t('active'))}</label>
+    <fieldset class="scope-box">
+      <legend>${esc(t('leaveTypeAudience'))}</legend>
+      ${field(t('maritalEligibility'), `<select name="maritalEligibility">${opts([{ v: 'Any', l: t('eligAny') }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, x.marital_eligibility ?? 'Any')}</select>`)}
+      <div class="form-grid" style="margin-top:8px">
+        ${picker('employeeIds', S.meta.employees, empLabel, (e) => `${e.first_name} ${e.last_name} ${e.employee_number} ${e.full_name_ar ?? ''}`, new Set(curScope.employeeIds))}
+        ${picker('departmentIds', S.meta.departments, deptLabel, (d) => `${d.name_en} ${d.name_ar ?? ''}`, new Set(curScope.departmentIds))}
+      </div>
+      <div class="small muted" style="margin-top:8px">${esc(t('audienceHint'))}</div>
+    </fieldset>
     <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+  };
   const open = (x) => modal(x ? x.name_en : t('create'), form(x), {
     wide: true,
     onMount: (ov, close) => {
+      $$('.scope-q', ov).forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const q = norm(inp.value.trim());
+          $$(`[data-scope="${inp.dataset.target}"]`, ov).forEach((l) => { l.hidden = !!q && !l.dataset.search.includes(q); });
+        });
+      });
       $('#tf2', ov).onsubmit = async (e) => {
         e.preventDefault();
         const v = formValues(e.target);
-        const body = { ...v, maxLeavesPerPeriod: Number(v.maxLeavesPerPeriod || 0), applicableAfterDays: Number(v.applicableAfterDays || 0), maxContinuousDays: Number(v.maxContinuousDays || 0) };
+        const body = {
+          ...v,
+          maxLeavesPerPeriod: Number(v.maxLeavesPerPeriod || 0), applicableAfterDays: Number(v.applicableAfterDays || 0), maxContinuousDays: Number(v.maxContinuousDays || 0),
+          employeeIds: $$('input[name="employeeIds"]:checked', ov).map((i) => Number(i.value)),
+          departmentIds: $$('input[name="departmentIds"]:checked', ov).map((i) => Number(i.value)),
+        };
         try { if (x) await put(`/leave-types/${x.id}`, body); else await post('/leave-types', body); toast(t('save') + ' ✓'); close(); S.meta = await get('/meta'); refresh(); } catch (err) { fail(err); }
       };
     },
