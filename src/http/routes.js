@@ -1,0 +1,214 @@
+import { bad, notFound } from '../core/errors.js';
+import { getAllSettings, setSetting } from '../services/common.js';
+import { peopleService, holidayService } from '../services/people.js';
+import * as leave from '../services/leave.js';
+import * as att from '../services/attendance.js';
+import { monthlySheet, dashboard, toCsv } from '../services/reports.js';
+import { seedDemo, hasData } from '../services/seed.js';
+
+const SETTING_KEYS = {
+  companyName: 'company_name', timezone: 'timezone', weeklyOff: 'weekly_off', language: 'language', theme: 'theme', accent: 'accent',
+  density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed',
+  leaveProhibitSelfApproval: 'leave_prohibit_self_approval', leaveBackdatedDays: 'leave_backdated_days',
+  leaveApproverRequired: 'leave_approver_required', employeeSeriesPrefix: 'employee_series_prefix',
+};
+const SETTING_STORE = SETTING_KEYS;
+
+export function buildRoutes({ db, clock }) {
+  const routes = [];
+  const add = (method, pattern, handler) => {
+    const names = [];
+    const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, n) => { names.push(n); return '([^/]+)'; }) + '$');
+    routes.push({ method, re, names, handler });
+  };
+  const ctx = { db, clock };
+
+  // ---- settings and meta ----
+  add('GET', '/api/settings', () => getAllSettings(db));
+  add('PUT', '/api/settings', ({ body }) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const [k, v] of Object.entries(body)) {
+        const key = SETTING_STORE[k];
+        if (!key) throw bad(`Unknown setting: ${k}`);
+        if (key === 'weekly_off') {
+          const days = (Array.isArray(v) ? v : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+          setSetting(db, key, JSON.stringify([...new Set(days)].sort()));
+        } else if (key === 'timezone') {
+          try { new Intl.DateTimeFormat('en', { timeZone: String(v) }); } catch { throw bad('Unknown time zone'); }
+          setSetting(db, key, String(v));
+        } else if (key === 'theme' && !['light', 'dark', 'auto'].includes(v)) {
+          throw bad('Theme must be light, dark or auto');
+        } else if (key === 'language' && !['en', 'ar'].includes(v)) {
+          throw bad('Language must be en or ar');
+        } else if (key === 'density' && !['comfortable', 'compact'].includes(v)) {
+          throw bad('Density must be comfortable or compact');
+        } else if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(String(v))) {
+          throw bad('Accent must be a hex colour like #2563eb');
+        } else if (['attendance_backdated_days'].includes(key) && (String(v) !== '' && !(Number(v) >= 0))) {
+          throw bad('Enter a number of days or leave blank');
+        } else if (key === 'leave_backdated_days' && String(v) !== '' && !(Number(v) >= 0)) {
+          throw bad('Enter a number of days or leave blank');
+        } else {
+          setSetting(db, key, typeof v === 'boolean' ? (v ? '1' : '0') : String(v ?? ''));
+        }
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return getAllSettings(db);
+  });
+
+  add('GET', '/api/meta', () => ({
+    departments: peopleService.listDepartments(db),
+    branches: peopleService.listBranches(db),
+    designations: peopleService.listDesignations(db),
+    leaveTypes: leave.leaveTypeService.list(db),
+    holidayLists: holidayService.lists(db),
+    policies: leave.policyService.list(db),
+    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, status FROM employees ORDER BY first_name, last_name`).all(),
+    today: clock.today(),
+    hasData: hasData(db),
+  }));
+
+  add('POST', '/api/demo', () => {
+    if (hasData(db)) throw bad('Demo data can only be loaded into an empty database');
+    return seedDemo(db, clock);
+  });
+
+  // ---- dashboard ----
+  add('GET', '/api/dashboard', () => dashboard(db, clock));
+
+  // ---- employees ----
+  add('GET', '/api/employees', (c) => peopleService.list(db, c.query));
+  add('POST', '/api/employees', (c) => peopleService.create(db, c.body));
+  add('GET', '/api/employees/:id', (c) => peopleService.get(db, c.params.id));
+  add('GET', '/api/employees/:id/profile', (c) => ({
+    ...peopleService.profile(db, c.params.id),
+    leaveSummary: leave.leaveSummary(db, c.params.id),
+    ledger: leave.ledgerRows(db, { employeeId: c.params.id }).slice(0, 200),
+  }));
+  add('PUT', '/api/employees/:id', (c) => peopleService.update(db, c.params.id, c.body));
+  add('DELETE', '/api/employees/:id', (c) => peopleService.remove(db, c.params.id));
+  add('GET', '/api/employees/:id/leave-summary', (c) => leave.leaveSummary(db, c.params.id));
+
+  // ---- organisation masters ----
+  add('GET', '/api/departments', () => peopleService.listDepartments(db));
+  add('POST', '/api/departments', (c) => peopleService.createDepartment(db, c.body));
+  add('PUT', '/api/departments/:id', (c) => peopleService.updateDepartment(db, c.params.id, c.body));
+  add('DELETE', '/api/departments/:id', (c) => peopleService.removeDepartment(db, c.params.id));
+  add('GET', '/api/branches', () => peopleService.listBranches(db));
+  add('POST', '/api/branches', (c) => peopleService.createBranch(db, c.body));
+  add('GET', '/api/designations', () => peopleService.listDesignations(db));
+  add('POST', '/api/designations', (c) => peopleService.createDesignation(db, c.body));
+
+  // ---- holidays ----
+  add('GET', '/api/holiday-lists', () => holidayService.lists(db));
+  add('POST', '/api/holiday-lists', (c) => holidayService.createList(db, c.body));
+  add('DELETE', '/api/holiday-lists/:id', (c) => holidayService.removeList(db, c.params.id));
+  add('GET', '/api/holiday-lists/:id/holidays', (c) => holidayService.holidays(db, c.params.id));
+  add('POST', '/api/holiday-lists/:id/holidays', (c) => holidayService.addHoliday(db, c.params.id, c.body));
+  add('DELETE', '/api/holidays/:id', (c) => holidayService.removeHoliday(db, c.params.id));
+
+  // ---- attendance ----
+  add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
+  add('POST', '/api/attendance', (c) => att.markAttendance(db, clock, c.body));
+  add('POST', '/api/attendance/bulk', (c) => att.markBulk(db, clock, c.body));
+  add('PUT', '/api/attendance/:id', (c) => att.updateAttendance(db, clock, c.params.id, c.body));
+  add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id));
+  add('GET', '/api/attendance-tool', (c) => att.attendanceTool(db, clock, c.query));
+  add('POST', '/api/attendance-tool/mark', (c) => att.markBulk(db, clock, c.body));
+  add('GET', '/api/reports/monthly', (c) => monthlySheet(db, clock, c.query));
+
+  // ---- leave masters ----
+  add('GET', '/api/leave-types', () => leave.leaveTypeService.list(db));
+  add('POST', '/api/leave-types', (c) => leave.leaveTypeService.create(db, c.body));
+  add('PUT', '/api/leave-types/:id', (c) => leave.leaveTypeService.update(db, c.params.id, c.body));
+  add('DELETE', '/api/leave-types/:id', (c) => leave.leaveTypeService.remove(db, c.params.id));
+  add('GET', '/api/leave-policies', () => leave.policyService.list(db));
+  add('POST', '/api/leave-policies', (c) => leave.policyService.create(db, clock, c.body));
+  add('GET', '/api/leave-policies/:id', (c) => leave.policyService.get(db, c.params.id));
+  add('PUT', '/api/leave-policies/:id', (c) => leave.policyService.update(db, clock, c.params.id, c.body));
+  add('POST', '/api/leave-policies/:id/submit', (c) => leave.policyService.submit(db, clock, c.params.id));
+  add('GET', '/api/leave-block-list', () => leave.blockListService.list(db));
+  add('POST', '/api/leave-block-list', (c) => leave.blockListService.create(db, c.body));
+  add('DELETE', '/api/leave-block-list/:id', (c) => leave.blockListService.remove(db, c.params.id));
+
+  // ---- allocation ----
+  add('GET', '/api/leave-policy-assignments', () => leave.listAssignments(db));
+  add('POST', '/api/leave-policy-assignments', (c) => leave.assignPolicy(db, clock, c.body));
+  add('POST', '/api/leave-policy-assignments/:id/cancel', (c) => leave.cancelPolicyAssignment(db, clock, c.params.id));
+  add('POST', '/api/leave-allocations', (c) => leave.createAllocation(db, clock, c.body));
+  add('POST', '/api/leave-bulk/preview', (c) => leave.bulkPreview(db, c.body));
+  add('POST', '/api/leave-bulk/commit', (c) => leave.bulkCommit(db, clock, c.body));
+
+  // ---- applications ----
+  add('GET', '/api/leave-applications', (c) => leave.listApplications(db, c.query));
+  add('POST', '/api/leave-applications/validate', (c) => {
+    const v = leave.validateApplication(db, clock, c.body, 'submit');
+    return { errors: v.errors, warnings: v.warnings, days: v.calc?.days ?? 0, breakdown: v.calc?.breakdown ?? [],
+      balanceBefore: v.balanceBefore ?? 0, pending: v.pending ?? 0, balanceAfter: v.balanceAfter ?? 0, approverId: v.approverId ?? null };
+  });
+  add('POST', '/api/leave-applications', (c) => leave.submitLeave(db, clock, c.body));
+  add('POST', '/api/leave-applications/:id/approve', (c) => leave.approveLeave(db, clock, c.params.id, c.body));
+  add('POST', '/api/leave-applications/:id/reject', (c) => leave.rejectLeave(db, clock, c.params.id, c.body));
+  add('POST', '/api/leave-applications/:id/cancel', (c) => leave.cancelLeave(db, clock, c.params.id, c.body));
+  add('GET', '/api/leave-ledger', (c) => leave.ledgerRows(db, c.query));
+  add('GET', '/api/outbox', () => db.prepare('SELECT * FROM email_outbox ORDER BY id DESC LIMIT 200').all());
+  add('GET', '/api/notifications', () => db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT 100').all());
+  add('GET', '/api/audit/:entity/:id', (c) => db.prepare('SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 200').all(c.params.entity, c.params.id));
+
+  // ---- CSV exports (respect the same filters as the list views) ----
+  add('GET', '/api/export/monthly', (c) => {
+    const sheet = monthlySheet(db, clock, c.query);
+    const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Name', value: (r) => r.name }];
+    sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
+    return { csv: true, filename: `monthly-${sheet.month}.csv`, body: toCsv(cols, sheet.rows) };
+  });
+  add('GET', '/api/export/:resource', (c) => {
+    const { resource } = c.params;
+    const f = c.query;
+    const cols = {
+      employees: [
+        { label: 'Employee ID', value: 'employee_number' }, { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
+        { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' }, { label: 'Designation', value: 'designation_en' },
+        { label: 'Status', value: 'status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
+      ],
+      attendance: [
+        { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' }, { label: 'Remaining half', value: 'remaining_half_status' },
+        { label: 'Leave type', value: 'leave_type_en' }, { label: 'Late', value: (r) => (r.late_entry ? 'Yes' : '') }, { label: 'Early exit', value: (r) => (r.early_exit ? 'Yes' : '') }, { label: 'Source', value: 'source' },
+      ],
+      'leave-applications': [
+        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
+        { label: 'Half day', value: (r) => (r.half_day ? r.half_day_date : '') }, { label: 'Days', value: 'total_days' },
+        { label: 'Status', value: 'status' }, { label: 'Approver', value: 'approver_name' }, { label: 'Reason', value: 'reason' },
+      ],
+      ledger: [
+        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
+        { label: 'Leaves', value: 'leaves' }, { label: 'Transaction', value: 'transaction_type' }, { label: 'Running balance', value: 'running_balance' },
+      ],
+    };
+    if (!cols[resource]) throw notFound('Unknown export');
+    let rows;
+    if (resource === 'employees') rows = peopleService.list(db, { ...f, limit: 5000 }).rows;
+    else if (resource === 'attendance') rows = att.listAttendance(db, f);
+    else if (resource === 'leave-applications') rows = leave.listApplications(db, f);
+    else rows = leave.ledgerRows(db, f);
+    return { csv: true, filename: `${resource}-${clock.today()}.csv`, body: toCsv(cols[resource], rows) };
+  });
+  return routes;
+}
+
+export function dispatch(routes, method, pathname, query, body) {
+  for (const r of routes) {
+    if (r.method !== method) continue;
+    const m = r.re.exec(pathname);
+    if (!m) continue;
+    const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
+    return r.handler({ params, query, body });
+  }
+  return undefined;
+}
+

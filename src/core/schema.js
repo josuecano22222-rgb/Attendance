@@ -1,0 +1,264 @@
+// Ordered migrations. Each entry runs once inside a transaction; PRAGMA user_version tracks progress.
+export const MIGRATIONS = [
+`
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE branches (
+  id INTEGER PRIMARY KEY,
+  name_en TEXT NOT NULL UNIQUE,
+  name_ar TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE designations (
+  id INTEGER PRIMARY KEY,
+  name_en TEXT NOT NULL UNIQUE,
+  name_ar TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE holiday_lists (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  weekly_off TEXT NOT NULL DEFAULT '[]',
+  CHECK (from_date <= to_date)
+);
+
+CREATE TABLE holidays (
+  id INTEGER PRIMARY KEY,
+  holiday_list_id INTEGER NOT NULL REFERENCES holiday_lists(id) ON DELETE CASCADE,
+  holiday_date TEXT NOT NULL,
+  description_en TEXT NOT NULL,
+  description_ar TEXT NOT NULL DEFAULT '',
+  is_optional INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (holiday_list_id, holiday_date)
+);
+
+CREATE TABLE departments (
+  id INTEGER PRIMARY KEY,
+  name_en TEXT NOT NULL UNIQUE,
+  name_ar TEXT NOT NULL DEFAULT '',
+  parent_id INTEGER REFERENCES departments(id) ON DELETE RESTRICT,
+  head_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  is_group INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE employees (
+  id INTEGER PRIMARY KEY,
+  employee_number TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  first_name TEXT NOT NULL,
+  middle_name TEXT NOT NULL DEFAULT '',
+  last_name TEXT NOT NULL DEFAULT '',
+  family_name TEXT NOT NULL DEFAULT '',
+  full_name_ar TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Inactive','Suspended','On Notice','Left')),
+  department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+  branch_id INTEGER REFERENCES branches(id) ON DELETE SET NULL,
+  designation_id INTEGER REFERENCES designations(id) ON DELETE SET NULL,
+  reports_to_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  leave_approver_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  holiday_list_id INTEGER REFERENCES holiday_lists(id) ON DELETE SET NULL,
+  joining_date TEXT NOT NULL,
+  relieving_date TEXT,
+  device_id TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  search_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (relieving_date IS NULL OR relieving_date >= joining_date),
+  CHECK (reports_to_id IS NULL OR reports_to_id <> id)
+);
+CREATE INDEX idx_employees_search ON employees(search_key);
+CREATE INDEX idx_employees_department ON employees(department_id);
+
+CREATE TABLE leave_types (
+  id INTEGER PRIMARY KEY,
+  name_en TEXT NOT NULL UNIQUE,
+  name_ar TEXT NOT NULL DEFAULT '',
+  max_leaves_per_period REAL NOT NULL DEFAULT 0 CHECK (max_leaves_per_period >= 0),
+  applicable_after_days INTEGER NOT NULL DEFAULT 0,
+  max_continuous_days INTEGER NOT NULL DEFAULT 0,
+  is_lwp INTEGER NOT NULL DEFAULT 0,
+  is_optional INTEGER NOT NULL DEFAULT 0,
+  is_compensatory INTEGER NOT NULL DEFAULT 0,
+  include_holidays INTEGER NOT NULL DEFAULT 0,
+  allow_negative INTEGER NOT NULL DEFAULT 0,
+  allow_half_day INTEGER NOT NULL DEFAULT 1,
+  carry_forward INTEGER NOT NULL DEFAULT 0,
+  carry_forward_max REAL NOT NULL DEFAULT 0,
+  carry_forward_expiry_days INTEGER NOT NULL DEFAULT 0,
+  earned_leave INTEGER NOT NULL DEFAULT 0,
+  earned_frequency TEXT NOT NULL DEFAULT '',
+  encashable INTEGER NOT NULL DEFAULT 0,
+  color TEXT NOT NULL DEFAULT '#2563eb',
+  icon TEXT NOT NULL DEFAULT 'calendar',
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE leave_policies (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Submitted')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE leave_policy_rows (
+  id INTEGER PRIMARY KEY,
+  policy_id INTEGER NOT NULL REFERENCES leave_policies(id) ON DELETE CASCADE,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE RESTRICT,
+  annual_allocation REAL NOT NULL CHECK (annual_allocation >= 0),
+  UNIQUE (policy_id, leave_type_id)
+);
+
+CREATE TABLE leave_policy_assignments (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  policy_id INTEGER NOT NULL REFERENCES leave_policies(id) ON DELETE RESTRICT,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Submitted' CHECK (status IN ('Submitted','Cancelled')),
+  created_at TEXT NOT NULL,
+  CHECK (from_date <= to_date)
+);
+
+CREATE TABLE leave_allocations (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE RESTRICT,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  new_leaves REAL NOT NULL CHECK (new_leaves > 0),
+  policy_assignment_id INTEGER REFERENCES leave_policy_assignments(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'Submitted' CHECK (status IN ('Submitted','Cancelled')),
+  created_at TEXT NOT NULL,
+  CHECK (from_date <= to_date)
+);
+
+CREATE TABLE leave_applications (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE RESTRICT,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  half_day INTEGER NOT NULL DEFAULT 0,
+  half_day_date TEXT,
+  total_days REAL NOT NULL CHECK (total_days > 0),
+  reason TEXT NOT NULL DEFAULT '',
+  approver_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'Open' CHECK (status IN ('Open','Approved','Rejected','Cancelled')),
+  posting_date TEXT NOT NULL,
+  decided_by INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  decided_at TEXT,
+  decision_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (from_date <= to_date)
+);
+CREATE INDEX idx_leave_app_employee ON leave_applications(employee_id, status);
+
+CREATE TABLE leave_block_list (
+  id INTEGER PRIMARY KEY,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  department_id INTEGER REFERENCES departments(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL DEFAULT '',
+  CHECK (from_date <= to_date)
+);
+
+CREATE TABLE leave_ledger (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE RESTRICT,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  leaves REAL NOT NULL,
+  transaction_type TEXT NOT NULL CHECK (transaction_type IN
+    ('allocation','allocation_reversal','carry_forward','expiry','adjustment','encashment','application','application_reversal')),
+  source_type TEXT NOT NULL DEFAULT '',
+  source_id INTEGER,
+  is_expired INTEGER NOT NULL DEFAULT 0,
+  remarks TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_ledger_balance ON leave_ledger(employee_id, leave_type_id);
+
+CREATE TABLE attendance (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  att_date TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('Present','Absent','On Leave','Half Day','Work From Home')),
+  remaining_half_status TEXT CHECK (remaining_half_status IN ('Present','Absent','On Leave','Work From Home')),
+  leave_type_id INTEGER REFERENCES leave_types(id) ON DELETE SET NULL,
+  leave_application_id INTEGER REFERENCES leave_applications(id) ON DELETE SET NULL,
+  prev_status TEXT,
+  prev_remaining_status TEXT,
+  prev_source TEXT,
+  in_time TEXT,
+  out_time TEXT,
+  working_hours REAL NOT NULL DEFAULT 0,
+  late_entry INTEGER NOT NULL DEFAULT 0,
+  early_exit INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'Manual' CHECK (source IN ('Manual','Tool','Auto Check-in','Leave','Attendance Request')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (employee_id, att_date)
+);
+CREATE INDEX idx_attendance_date ON attendance(att_date);
+
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}',
+  at TEXT NOT NULL
+);
+CREATE INDEX idx_audit_entity ON audit_log(entity, entity_id);
+
+CREATE TABLE notifications (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE email_outbox (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  to_address TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  template TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('Queued','No address')),
+  created_at TEXT NOT NULL
+);
+
+INSERT INTO settings (key, value) VALUES
+  ('company_name', 'My Company'),
+  ('timezone', 'Europe/Amsterdam'),
+  ('weekly_off', '[0,6]'),
+  ('leave_year_start', '01-01'),
+  ('language', 'en'),
+  ('theme', 'light'),
+  ('accent', '#2563eb'),
+  ('density', 'comfortable'),
+  ('employee_series_prefix', 'EMP-'),
+  ('employee_series_next', '1'),
+  ('attendance_backdated_days', '31'),
+  ('attendance_future_allowed', '0'),
+  ('leave_prohibit_self_approval', '1'),
+  ('leave_backdated_days', ''),
+  ('leave_approver_required', '1');
+`,
+];
