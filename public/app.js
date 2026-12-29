@@ -64,9 +64,17 @@ async function loadNotifCount() {
 async function showNotifications() {
   const list = await get('/notifications');
   const body = list.length
-    ? `<ul style="list-style:none;padding:0;margin:0">${list.map((n) => `<li class="card" style="margin-bottom:8px"><div style="font-weight:600">${esc(n.title)}</div><div class="muted small" style="white-space:pre-line">${esc(n.body)}</div><div class="muted small">${esc(n.created_at)}</div></li>`).join('')}</ul>`
+    ? `<ul style="list-style:none;padding:0;margin:0">${list.map((n) => `<li class="card" style="margin-bottom:8px;${n.is_read ? 'opacity:.65' : ''}"><div style="font-weight:600">${esc(n.title)}</div><div class="muted small" style="white-space:pre-line">${esc(n.body)}</div><div class="muted small">${esc(n.created_at)}</div></li>`).join('')}</ul>`
     : empty(t('noData'));
-  modal(t('notifications'), body, { wide: true });
+  modal(t('notifications'), body, {
+    wide: true,
+    footer: list.some((n) => !n.is_read) ? `<button class="btn primary" id="mark-all-read">${esc(t('markAllRead'))}</button>` : '',
+    onMount: (ov, close) => {
+      ov.querySelector('#mark-all-read')?.addEventListener('click', async () => {
+        try { await post('/notifications/read-all', {}); toast(t('markAllRead') + ' ✓'); close(); loadNotifCount(); } catch (e) { fail(e); }
+      });
+    },
+  });
 }
 
 async function saveSettings(patch) {
@@ -82,14 +90,15 @@ async function saveSettings(patch) {
 // ---------- settings ----------
 async function pageSettings(m) {
   const s = S.settings;
-  const wo = JSON.parse(s.weekly_off || '[5,6]');
+  const wo = JSON.parse(s.weekly_off || '[0,6]');
   const flag = (name, val, label) => `<label class="check"><input type="checkbox" name="${name}" ${val === '1' ? 'checked' : ''}> ${esc(label)}</label>`;
   const outbox = await get('/outbox');
   m.innerHTML = head(t('settings'), t('organization')) +
     `<form id="sf" class="grid" style="gap:14px">
       <section class="card"><h2>${esc(t('general'))}</h2><div class="form-grid">
         ${field(t('companyName'), `<input name="companyName" value="${esc(s.company_name)}">`)}
-        ${field(t('timezone'), `<input name="timezone" value="${esc(s.timezone)}">`)}
+        ${field(t('timezone'), `<input name="timezone" list="tzlist" value="${esc(s.timezone)}"><datalist id="tzlist">${['Europe/Amsterdam', 'UTC', 'Africa/Cairo', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'America/New_York'].map((z) => `<option value="${z}">`).join('')}</datalist>`)}
+        ${field(t('employeeSeriesPrefix'), `<input name="employeeSeriesPrefix" value="${esc(s.employee_series_prefix)}">`)}
         ${field(t('language'), `<select name="language">${opts([{ v: 'en', l: 'English' }, { v: 'ar', l: 'العربية' }], 'v', (r) => r.l, s.language)}</select>`)}
         ${field(t('theme'), `<select name="theme">${opts([{ v: 'light', l: t('themeLight') }, { v: 'dark', l: t('themeDark') }, { v: 'auto', l: t('themeAuto') }], 'v', (r) => r.l, s.theme)}</select>`)}
         ${field(t('accent'), `<input type="color" name="accent" value="${esc(s.accent)}">`)}
@@ -113,6 +122,7 @@ async function pageSettings(m) {
     const v = formValues(e.target);
     const body = {
       companyName: v.companyName ?? '', timezone: v.timezone, language: v.language, theme: v.theme, accent: v.accent, density: v.density,
+      employeeSeriesPrefix: v.employeeSeriesPrefix ?? '',
       weeklyOff: $$('.wo', e.target).filter((x) => x.checked).map((x) => Number(x.value)),
       attendanceBackdatedDays: v.attendanceBackdatedDays ?? '',
       attendanceFutureAllowed: !!v.attendanceFutureAllowed,

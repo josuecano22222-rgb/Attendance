@@ -207,8 +207,8 @@ export async function pageTool(m, q) {
 export async function pageMonthly(m, q) {
   const f = { month: q.month ?? S.meta.today.slice(0, 7), departmentId: q.departmentId ?? '' };
   const sheet = await get('/reports/monthly?' + qs(f));
-  // Each cell takes its colour from the status catalogue; H, WO and '-' keep neutral styles.
-  const cellStyle = (c) => { const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
+  // Each cell takes its colour from the status catalogue; H, WO and '-' keep neutral styles, future days stay blank.
+  const cellStyle = (c) => { if (!c) return ''; const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
   const tot = sheet.totals;
   m.innerHTML = head(t('monthlySheet'), t('reports'), `<a class="btn sm" href="/api/export/monthly?${qs(f)}" download>⇩ ${esc(t('export'))}</a>`) +
     `<div class="filters">

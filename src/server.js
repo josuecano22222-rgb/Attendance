@@ -75,7 +75,9 @@ function sendJson(res, status, data) {
 }
 
 function serveStatic(dir, pathname, res) {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+  let rel;
+  try { rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1)); }
+  catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
   const file = path.resolve(dir, rel);
   if (!file.startsWith(dir + path.sep) && file !== dir) {
     res.writeHead(403);

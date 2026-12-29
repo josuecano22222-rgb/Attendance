@@ -7,7 +7,7 @@ export async function pageDashboard(m) {
   const c = d.cards;
   const day = (s) => `#/attendance?from=${d.today}&to=${d.today}&status=${encodeURIComponent(s)}`;
   const cards = [
-    ['presentToday', c.presentToday, day('P'), 'st-present'],
+    ['presentToday', c.presentToday, `#/attendance?from=${d.today}&to=${d.today}`, 'st-present'],
     ['absentToday', c.absentToday, day('A'), 'st-absent'],
     ['halfDayToday', c.halfDayToday, `#/attendance?from=${d.today}&to=${d.today}`, 'st-half'],
     ['onLeaveToday', c.onLeaveToday, '#/leave', 'st-leave'],
@@ -230,7 +230,7 @@ export function ledgerTable(rows) {
 export async function pageDepartments(m) {
   const deps = S.meta.departments;
   m.innerHTML = head(t('departments'), t('organization')) +
-    `<div class="grid cols-2"><section class="card"><h2>${esc(t('departments'))}</h2>${deps.length ? `<div class="table-wrap" style="border:none" data-api="/departments"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('parentDepartment'))}</th><th>${esc(t('headOfDepartment'))}</th><th></th></tr></thead><tbody>${deps.map((d) => `<tr data-id="${d.id}"><td>${d.is_group ? '<strong>' : ''}${esc(d.name_en)}${d.is_group ? '</strong>' : ''}</td><td dir="rtl">${esc(d.name_ar)}</td><td>${esc(d.parent_en ?? '')}</td><td>${esc(d.head_name ?? '')}</td><td><button class="btn sm danger" data-dd="${d.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
+    `<div class="grid cols-2"><section class="card"><h2>${esc(t('departments'))}</h2>${deps.length ? `<div class="table-wrap" style="border:none" data-api="/departments"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('parentDepartment'))}</th><th>${esc(t('headOfDepartment'))}</th><th></th></tr></thead><tbody>${deps.map((d) => `<tr data-id="${d.id}"><td>${d.is_group ? '<strong>' : ''}${esc(d.name_en)}${d.is_group ? '</strong>' : ''}</td><td dir="rtl">${esc(d.name_ar)}</td><td>${esc(d.parent_en ?? '')}</td><td>${esc(d.head_name ?? '')}</td><td class="actions"><button class="btn sm" data-de="${d.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dd="${d.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
     <form class="card form-grid" id="df" style="align-content:start">
       ${field(t('nameEn'), `<input name="nameEn" required>`, true)}
       ${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}
@@ -246,6 +246,27 @@ export async function pageDepartments(m) {
       S.meta = await get('/meta'); toast(t('create') + ' ✓'); refresh();
     } catch (err) { fail(err); }
   };
+  $$('[data-de]', m).forEach((b) => { b.onclick = () => {
+    const d = deps.find((x) => x.id === Number(b.dataset.de));
+    if (!d) return;
+    const html = `<form id="efd" class="form-grid">
+      ${field(t('nameEn'), `<input name="nameEn" required value="${esc(d.name_en)}">`, true)}
+      ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(d.name_ar)}">`)}
+      ${field(t('parentDepartment'), `<select name="parentId">${opts(deps.filter((x) => x.is_group && x.id !== d.id), 'id', deptName, d.parent_id ?? '', '—')}</select>`)}
+      ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, d.head_employee_id ?? '', '—')}</select>`)}
+      <label class="check"><input type="checkbox" name="isGroup" ${d.is_group ? 'checked' : ''}> ${esc(t('isGroup'))}</label>
+      <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+    modal(`${t('edit')}: ${d.name_en}`, html, { onMount: (ov, close) => {
+      $('#efd', ov).onsubmit = async (e) => {
+        e.preventDefault();
+        const v = formValues(e.target);
+        try {
+          await put(`/departments/${d.id}`, { ...v, parentId: v.parentId ? Number(v.parentId) : null, headEmployeeId: v.headEmployeeId ? Number(v.headEmployeeId) : null });
+          S.meta = await get('/meta'); toast(t('save') + ' ✓'); close(); refresh();
+        } catch (err) { fail(err); }
+      };
+    }});
+  }; });
   $$('[data-dd]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/departments/${b.dataset.dd}`); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
 }
 
@@ -254,12 +275,27 @@ export function pageSimpleMaster(kind) {
     const rows = kind === 'branches' ? S.meta.branches : S.meta.designations;
     const label = t(kind);
     m.innerHTML = head(label, t('organization')) +
-      `<div class="grid cols-2"><section class="card"><h2>${esc(label)}</h2>${rows.length ? `<ul style="list-style:none;padding:0;margin:0">${rows.map((r) => `<li class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>${esc(r.name_en)}</span><span dir="rtl" class="muted">${esc(r.name_ar)}</span></li>`).join('')}</ul>` : empty(t('noData'))}</section>
+      `<div class="grid cols-2"><section class="card"><h2>${esc(label)}</h2>${rows.length ? `<ul style="list-style:none;padding:0;margin:0">${rows.map((r) => `<li class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>${esc(r.name_en)}</span><span dir="rtl" class="muted">${esc(r.name_ar)}</span><span class="row"><button class="btn sm" data-me="${r.id}">${esc(t('edit'))}</button><button class="btn sm danger" data-md="${r.id}">${esc(t('delete'))}</button></span></li>`).join('')}</ul>` : empty(t('noData'))}</section>
       <form class="card form-grid" id="mf2" style="align-content:start">${field(t('nameEn'), `<input name="nameEn" required>`, true)}${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}<div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('add'))}</button></div></form></div>`;
     $('#mf2').onsubmit = async (e) => {
       e.preventDefault();
       try { await post(kind === 'branches' ? '/branches' : '/designations', formValues(e.target)); S.meta = await get('/meta'); toast(t('save') + ' ✓'); refresh(); } catch (err) { fail(err); }
     };
+    $$('[data-me]', m).forEach((b) => { b.onclick = () => {
+      const r = rows.find((x) => x.id === Number(b.dataset.me));
+      if (!r) return;
+      const html = `<form id="mfe" class="form-grid">
+        ${field(t('nameEn'), `<input name="nameEn" required value="${esc(r.name_en)}">`, true)}
+        ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(r.name_ar)}">`)}
+        <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+      modal(`${t('edit')}: ${r.name_en}`, html, { onMount: (ov, close) => {
+        $('#mfe', ov).onsubmit = async (e) => {
+          e.preventDefault();
+          try { await put(`/${kind}/${r.id}`, formValues(e.target)); S.meta = await get('/meta'); toast(t('save') + ' ✓'); close(); refresh(); } catch (err) { fail(err); }
+        };
+      }});
+    }; });
+    $$('[data-md]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/${kind}/${b.dataset.md}`); S.meta = await get('/meta'); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
   };
 }
 
@@ -273,7 +309,7 @@ export async function pageHolidays(m, q) {
     `<div class="grid cols-2">
       <section class="card"><h2>${esc(t('holidays'))}</h2>
         ${lists.length ? `<div class="table-wrap" style="border:none" data-api="/holiday-lists"><table><tbody>${lists.map((l) => `<tr data-id="${l.id}" class="${l.id === sel ? 'sel' : ''}"><td><a href="#/org/holidays?list=${l.id}">${esc(l.name)}</a></td><td class="num small">${fmtDate(l.from_date)} → ${fmtDate(l.to_date)}</td><td class="small muted">${esc(t('weeklyOffs'))}: ${esc(weekday(l.weekly_off))}</td><td class="num">${l.holiday_count}</td><td><button class="btn sm danger" data-dl="${l.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}
-        ${cur ? `<h2 style="margin-top:16px">${esc(cur.name)}</h2>${hol.length ? `<div class="table-wrap" style="border:none" data-api="/holidays"><table><tbody>${hol.map((h) => `<tr data-id="${h.id}"><td class="num">${fmtDate(h.holiday_date)}</td><td>${esc(pick(h.description_en, h.description_ar))}</td><td>${h.is_optional ? `<span class="chip st-neutral">${esc(t('optional'))}</span>` : ''}</td><td><button class="btn sm danger" data-dh="${h.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}` : ''}
+        ${cur ? `<div class="row" style="justify-content:space-between;margin-top:16px"><h2 style="margin:0">${esc(cur.name)}</h2><button class="btn sm" id="edit-list">${esc(t('editList'))}</button></div>${hol.length ? `<div class="table-wrap" style="border:none" data-api="/holidays"><table><tbody>${hol.map((h) => `<tr data-id="${h.id}"><td class="num">${fmtDate(h.holiday_date)}</td><td>${esc(pick(h.description_en, h.description_ar))}</td><td>${h.is_optional ? `<span class="chip st-neutral">${esc(t('optional'))}</span>` : ''}</td><td><button class="btn sm danger" data-dh="${h.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}` : ''}
       </section>
       <div class="grid" style="align-content:start">
         <form class="card form-grid" id="hl">
@@ -281,11 +317,11 @@ export async function pageHolidays(m, q) {
           ${field(t('listName'), `<input name="name" required>`, true)}
           ${field(t('from'), `<input type="date" name="fromDate" required value="${S.meta.today.slice(0, 4)}-01-01">`, true)}
           ${field(t('to'), `<input type="date" name="toDate" required value="${S.meta.today.slice(0, 4)}-12-31">`, true)}
-          <fieldset style="grid-column:1/-1;border:none;padding:0"><legend class="muted small">${esc(t('weeklyOffs'))}</legend><div class="row">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="check"><input type="checkbox" class="wo" value="${d}" ${d === 5 || d === 6 ? 'checked' : ''}> ${esc(wkName(d))}</label>`).join('')}</div></fieldset>
+          <fieldset style="grid-column:1/-1;border:none;padding:0"><legend class="muted small">${esc(t('weeklyOffs'))}</legend><div class="row">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="check"><input type="checkbox" class="wo" value="${d}" ${d === 0 || d === 6 ? 'checked' : ''}> ${esc(wkName(d))}</label>`).join('')}</div></fieldset>
           <div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('create'))}</button></div></form>
         ${cur ? `<form class="card form-grid" id="hd">
           <h2 style="grid-column:1/-1">${esc(t('add'))}: ${esc(t('holidayDate'))}</h2>
-          ${field(t('holidayDate'), `<input type="date" name="holidayDate" required>`, true)}
+          ${field(t('holidayDate'), `<input type="date" name="date" required>`, true)}
           ${field(t('holidayName') + ' (EN)', `<input name="descriptionEn" required>`, true)}
           ${field(t('holidayName') + ' (AR)', `<input name="descriptionAr" dir="rtl">`)}
           <label class="check"><input type="checkbox" name="isOptional"> ${esc(t('optional'))}</label>
@@ -300,6 +336,24 @@ export async function pageHolidays(m, q) {
   $('#hd')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await post(`/holiday-lists/${sel}/holidays`, formValues(e.target)); toast(t('add') + ' ✓'); refresh(); } catch (err) { fail(err); }
+  });
+  $('#edit-list')?.addEventListener('click', () => {
+    if (!cur) return;
+    const offs = JSON.parse(cur.weekly_off || '[]');
+    const html = `<form id="hle" class="form-grid">
+      ${field(t('listName'), `<input name="name" required value="${esc(cur.name)}">`, true)}
+      ${field(t('from'), `<input type="date" name="fromDate" required value="${esc(cur.from_date)}">`, true)}
+      ${field(t('to'), `<input type="date" name="toDate" required value="${esc(cur.to_date)}">`, true)}
+      <fieldset style="grid-column:1/-1;border:none;padding:0"><legend class="muted small">${esc(t('weeklyOffs'))}</legend><div class="row">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="check"><input type="checkbox" class="ewo" value="${d}" ${offs.includes(d) ? 'checked' : ''}> ${esc(wkName(d))}</label>`).join('')}</div></fieldset>
+      <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+    modal(`${esc(t('editList'))}: ${cur.name}`, html, { onMount: (ov, close) => {
+      $('#hle', ov).onsubmit = async (e) => {
+        e.preventDefault();
+        const v = formValues(e.target);
+        const weeklyOff = $$('.ewo', e.target).filter((x) => x.checked).map((x) => Number(x.value));
+        try { await put(`/holiday-lists/${cur.id}`, { name: v.name, fromDate: v.fromDate, toDate: v.toDate, weeklyOff }); toast(t('save') + ' ✓'); close(); refresh(); } catch (err) { fail(err); }
+      };
+    }});
   });
   $$('[data-dl]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/holiday-lists/${b.dataset.dl}`); location.hash = '#/org/holidays'; } catch (e) { fail(e); } }; });
   $$('[data-dh]', m).forEach((b) => { b.onclick = async () => { try { await del(`/holidays/${b.dataset.dh}`); refresh(); } catch (e) { fail(e); } }; });

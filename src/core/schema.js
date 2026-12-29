@@ -261,4 +261,76 @@ INSERT INTO settings (key, value) VALUES
   ('leave_backdated_days', ''),
   ('leave_approver_required', '1');
 `,
+// v2: marital status, restricted leave types and married policy amounts, plus the ten
+// attendance codes. Attendance is rebuilt because SQLite cannot alter a CHECK constraint;
+// old status names in existing rows are converted to codes (Present→P, Absent→A,
+// Half Day→HA, Work From Home→FP, On Leave→LV / HP for a leave half-day record).
+`
+ALTER TABLE employees ADD COLUMN marital_status TEXT NOT NULL DEFAULT ''
+  CHECK (marital_status IN ('', 'Single', 'Married'));
+ALTER TABLE leave_types ADD COLUMN marital_eligibility TEXT NOT NULL DEFAULT 'Any'
+  CHECK (marital_eligibility IN ('Any', 'Single', 'Married'));
+ALTER TABLE leave_policy_rows ADD COLUMN annual_allocation_married REAL
+  CHECK (annual_allocation_married IS NULL OR annual_allocation_married >= 0);
+
+CREATE TABLE attendance_new (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  att_date TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  remaining_half_status TEXT CHECK (remaining_half_status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  leave_type_id INTEGER REFERENCES leave_types(id) ON DELETE SET NULL,
+  leave_application_id INTEGER REFERENCES leave_applications(id) ON DELETE SET NULL,
+  prev_status TEXT CHECK (prev_status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  prev_remaining_status TEXT,
+  prev_source TEXT,
+  in_time TEXT,
+  out_time TEXT,
+  working_hours REAL NOT NULL DEFAULT 0,
+  late_entry INTEGER NOT NULL DEFAULT 0,
+  early_exit INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'Manual' CHECK (source IN ('Manual','Tool','Auto Check-in','Leave','Attendance Request')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (employee_id, att_date)
+);
+INSERT INTO attendance_new (id, employee_id, att_date, status, remaining_half_status, leave_type_id, leave_application_id,
+    prev_status, prev_remaining_status, prev_source, in_time, out_time, working_hours, late_entry, early_exit,
+    notes, source, created_at, updated_at)
+SELECT id, employee_id, att_date,
+  CASE status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Half Day' THEN CASE WHEN leave_application_id IS NOT NULL THEN 'HP' ELSE 'HA' END
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE status END,
+  CASE remaining_half_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE remaining_half_status END,
+  leave_type_id, leave_application_id,
+  CASE prev_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Half Day' THEN 'HA'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE prev_status END,
+  CASE prev_remaining_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE prev_remaining_status END,
+  prev_source, in_time, out_time, working_hours, late_entry, early_exit,
+  notes, source, created_at, updated_at
+FROM attendance;
+DROP TABLE attendance;
+ALTER TABLE attendance_new RENAME TO attendance;
+CREATE INDEX idx_attendance_date ON attendance(att_date);
+`,
 ];

@@ -260,4 +260,11 @@ export const T = {
   noRowsSelected: ['No rows selected', 'لم يتم تحديد أي صف'],
   bulkDone: ['Done', 'تم'],
   bulkEditHint: ['Only the field you choose changes. Each record is saved on its own.', 'يتغير الحقل الذي تختاره فقط، ويُحفظ كل سجل على حدة.'],
+  status_Submitted: ['Submitted', 'مُقدَّم'],
+  status_Draft: ['Draft', 'مسودة'],
+  maritalRestrictedNote: ['Leave types marked “Available to” are restricted by marital status. Set the marital status on the employee record to use them.', 'أنواع الإجازات المحددة بـ(متاح لـ) مقيدة بالحالة الاجتماعية. حدّد الحالة الاجتماعية في سجل الموظف لاستخدامها.'],
+  markAllRead: ['Mark all as read', 'تعليم الكل كمقروء'],
+  employeeSeriesPrefix: ['Employee ID prefix', 'بادئة رقم الموظف'],
+  annualAllocation: ['Annual allocation', 'الرصيد السنوي'],
+  editList: ['Edit list', 'تعديل القائمة'],
 };

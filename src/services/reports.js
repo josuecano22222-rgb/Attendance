@@ -1,8 +1,7 @@
 import { monthRange, dateRange, weekday, addDays, isDate } from '../core/dates.js';
 import { bad } from '../core/errors.js';
 import { holidayDates, weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
-
-const CODE = { Present: 'P', Absent: 'A', 'Half Day': 'HD', 'Work From Home': 'WFH', 'On Leave': 'L' };
+import { CODES, PRESENT_CODES } from '../core/statuses.js';
 
 /** Employee x day matrix for one month, built from the attendance records and the employee's calendar. */
 export function monthlySheet(db, clock, f) {
@@ -20,7 +19,7 @@ export function monthlySheet(db, clock, f) {
   const byKey = new Map(recs.map((r) => [`${r.employee_id}|${r.att_date}`, r]));
   const days = dateRange(from, to);
   const today = clock.today();
-  const totals = { P: 0, A: 0, HD: 0, WFH: 0, L: 0, H: 0, WO: 0, unmarked: 0, late: 0, early: 0 };
+  const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), H: 0, WO: 0, unmarked: 0, late: 0, early: 0 };
 
   const rows = emps.map((e) => {
     const hol = holidayDates(db, e, from, to);
@@ -31,7 +30,7 @@ export function monthlySheet(db, clock, f) {
       let attendanceId = null;
       let leaveId = null;
       if (rec) {
-        code = CODE[rec.status];
+        code = rec.status;
         attendanceId = rec.id;
         leaveId = rec.leave_application_id;
         if (rec.late_entry) totals.late++;
@@ -40,7 +39,7 @@ export function monthlySheet(db, clock, f) {
       else if (weekly.includes(weekday(d))) code = 'WO';
       else code = d > today ? '' : '-';
       if (code === '-') totals.unmarked++;
-      else if (code && code !== '') totals[code]++;
+      else if (code && code !== '' && code in totals) totals[code]++;
       return { date: d, code, attendanceId, leaveId };
     });
     return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), cells };
@@ -52,9 +51,14 @@ export function monthlySheet(db, clock, f) {
 export function dashboard(db, clock) {
   const today = clock.today();
   const [mFrom, mTo] = monthRange(today.slice(0, 7));
-  const activeCount = db.prepare(`SELECT COUNT(*) n FROM employees WHERE status IN ('Active','On Notice') AND joining_date <= ?`).get(today).n;
-  const countStatus = (s, d = today) => db.prepare('SELECT COUNT(*) n FROM attendance WHERE att_date = ? AND status = ?').get(d, s).n;
-  const marked = db.prepare('SELECT COUNT(*) n FROM attendance WHERE att_date = ?').get(today).n;
+  const activeCount = db.prepare(
+    `SELECT COUNT(*) n FROM employees WHERE status IN ('Active','On Notice') AND joining_date <= ? AND (relieving_date IS NULL OR relieving_date >= ?)`,
+  ).get(today, today).n;
+  const countCodes = (codes, d = today) => codes.reduce((s, c) => s + db.prepare('SELECT COUNT(*) n FROM attendance WHERE att_date = ? AND status = ?').get(d, c).n, 0);
+  const presentToday = countCodes(PRESENT_CODES);
+  // LV attendance rows are already marked records, so unmarked is simply
+  // active employees with no attendance row at all today.
+  const markedEmployees = db.prepare('SELECT COUNT(DISTINCT employee_id) n FROM attendance WHERE att_date = ?').get(today).n;
   const onLeaveToday = db.prepare(
     `SELECT COUNT(DISTINCT employee_id) n FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?`,
   ).get(today, today).n;
@@ -70,19 +74,19 @@ export function dashboard(db, clock) {
   }
   const byType = db.prepare(
     `SELECT t.id, t.name_en, t.name_ar, t.color, COUNT(*) AS n FROM attendance a JOIN leave_types t ON t.id = a.leave_type_id
-     WHERE a.att_date BETWEEN ? AND ? AND a.status IN ('On Leave','Half Day') GROUP BY t.id ORDER BY n DESC`,
+     WHERE a.att_date BETWEEN ? AND ? AND a.status IN ('LV','HP') GROUP BY t.id ORDER BY n DESC`,
   ).all(mFrom, mTo);
-  const lateToday = db.prepare('SELECT COUNT(*) n FROM attendance WHERE att_date = ? AND late_entry = 1').get(today).n;
+  const lateToday = db.prepare("SELECT COUNT(*) n FROM attendance WHERE att_date = ? AND (status = 'L' OR late_entry = 1)").get(today).n;
   const earlyToday = db.prepare('SELECT COUNT(*) n FROM attendance WHERE att_date = ? AND early_exit = 1').get(today).n;
   return {
     today,
     cards: {
-      presentToday: countStatus('Present') + countStatus('Work From Home'),
-      absentToday: countStatus('Absent'),
-      halfDayToday: countStatus('Half Day'),
+      presentToday,
+      absentToday: countCodes(['A']),
+      halfDayToday: countCodes(['HA', 'HP']),
       onLeaveToday,
       onLeaveThisMonth: onLeaveMonth,
-      unmarkedToday: Math.max(0, activeCount - marked - onLeaveToday),
+      unmarkedToday: Math.max(0, activeCount - markedEmployees),
       pendingLeaveRequests: pendingLeave,
       lateToday,
       earlyToday,

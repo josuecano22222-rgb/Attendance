@@ -5,6 +5,7 @@ import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
 import { monthlySheet, dashboard, toCsv } from '../services/reports.js';
 import { seedDemo, hasData } from '../services/seed.js';
+import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
   companyName: 'company_name', timezone: 'timezone', weeklyOff: 'weekly_off', language: 'language', theme: 'theme', accent: 'accent',
@@ -65,7 +66,8 @@ export function buildRoutes({ db, clock }) {
     leaveTypes: leave.leaveTypeService.list(db),
     holidayLists: holidayService.lists(db),
     policies: leave.policyService.list(db),
-    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, status FROM employees ORDER BY first_name, last_name`).all(),
+    statuses: STATUSES,
+    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, full_name_ar, marital_status, department_id, status FROM employees ORDER BY first_name, last_name`).all(),
     today: clock.today(),
     hasData: hasData(db),
   }));
@@ -81,6 +83,7 @@ export function buildRoutes({ db, clock }) {
   // ---- employees ----
   add('GET', '/api/employees', (c) => peopleService.list(db, c.query));
   add('POST', '/api/employees', (c) => peopleService.create(db, c.body));
+  add('POST', '/api/employees/bulk-update', (c) => peopleService.bulkUpdate(db, c.body?.ids, c.body?.set));
   add('GET', '/api/employees/:id', (c) => peopleService.get(db, c.params.id));
   add('GET', '/api/employees/:id/profile', (c) => ({
     ...peopleService.profile(db, c.params.id),
@@ -98,12 +101,17 @@ export function buildRoutes({ db, clock }) {
   add('DELETE', '/api/departments/:id', (c) => peopleService.removeDepartment(db, c.params.id));
   add('GET', '/api/branches', () => peopleService.listBranches(db));
   add('POST', '/api/branches', (c) => peopleService.createBranch(db, c.body));
+  add('PUT', '/api/branches/:id', (c) => peopleService.updateBranch(db, c.params.id, c.body));
+  add('DELETE', '/api/branches/:id', (c) => peopleService.removeBranch(db, c.params.id));
   add('GET', '/api/designations', () => peopleService.listDesignations(db));
   add('POST', '/api/designations', (c) => peopleService.createDesignation(db, c.body));
+  add('PUT', '/api/designations/:id', (c) => peopleService.updateDesignation(db, c.params.id, c.body));
+  add('DELETE', '/api/designations/:id', (c) => peopleService.removeDesignation(db, c.params.id));
 
   // ---- holidays ----
   add('GET', '/api/holiday-lists', () => holidayService.lists(db));
   add('POST', '/api/holiday-lists', (c) => holidayService.createList(db, c.body));
+  add('PUT', '/api/holiday-lists/:id', (c) => holidayService.updateList(db, c.params.id, c.body));
   add('DELETE', '/api/holiday-lists/:id', (c) => holidayService.removeList(db, c.params.id));
   add('GET', '/api/holiday-lists/:id/holidays', (c) => holidayService.holidays(db, c.params.id));
   add('POST', '/api/holiday-lists/:id/holidays', (c) => holidayService.addHoliday(db, c.params.id, c.body));
@@ -129,6 +137,7 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/leave-policies/:id', (c) => leave.policyService.get(db, c.params.id));
   add('PUT', '/api/leave-policies/:id', (c) => leave.policyService.update(db, clock, c.params.id, c.body));
   add('POST', '/api/leave-policies/:id/submit', (c) => leave.policyService.submit(db, clock, c.params.id));
+  add('DELETE', '/api/leave-policies/:id', (c) => leave.policyService.remove(db, c.params.id));
   add('GET', '/api/leave-block-list', () => leave.blockListService.list(db));
   add('POST', '/api/leave-block-list', (c) => leave.blockListService.create(db, c.body));
   add('DELETE', '/api/leave-block-list/:id', (c) => leave.blockListService.remove(db, c.params.id));
@@ -155,6 +164,8 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/leave-ledger', (c) => leave.ledgerRows(db, c.query));
   add('GET', '/api/outbox', () => db.prepare('SELECT * FROM email_outbox ORDER BY id DESC LIMIT 200').all());
   add('GET', '/api/notifications', () => db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT 100').all());
+  add('POST', '/api/notifications/read-all', () => { db.prepare('UPDATE notifications SET is_read = 1 WHERE is_read = 0').run(); return { ok: true }; });
+  add('POST', '/api/notifications/:id/read', (c) => { db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(Number(c.params.id)); return { ok: true }; });
   add('GET', '/api/audit/:entity/:id', (c) => db.prepare('SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 200').all(c.params.entity, c.params.id));
 
   // ---- CSV exports (respect the same filters as the list views) ----
@@ -171,11 +182,12 @@ export function buildRoutes({ db, clock }) {
       employees: [
         { label: 'Employee ID', value: 'employee_number' }, { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
         { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' }, { label: 'Designation', value: 'designation_en' },
-        { label: 'Status', value: 'status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
+        { label: 'Status', value: 'status' }, { label: 'Marital status', value: 'marital_status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
       ],
       attendance: [
         { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' }, { label: 'Remaining half', value: 'remaining_half_status' },
+        { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' },
+        { label: 'Status name', value: (r) => STATUSES.find((s) => s.code === r.status)?.en ?? r.status },
         { label: 'Leave type', value: 'leave_type_en' }, { label: 'Late', value: (r) => (r.late_entry ? 'Yes' : '') }, { label: 'Early exit', value: (r) => (r.early_exit ? 'Yes' : '') }, { label: 'Source', value: 'source' },
       ],
       'leave-applications': [

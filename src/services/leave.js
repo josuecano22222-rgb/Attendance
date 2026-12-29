@@ -1,6 +1,7 @@
 import { transaction, audit, getSetting, queueEmail, notify } from './common.js';
 import { isDate, addDays, dateRange, daysBetween, weekday } from '../core/dates.js';
 import { bad, conflict, notFound } from '../core/errors.js';
+import { PRESENT_CODES, statusLabel } from '../core/statuses.js';
 
 export const ACTIVE_EMPLOYEE = ['Active', 'On Notice'];
 const floorHalf = (n) => Math.floor(n * 2) / 2;
@@ -34,14 +35,27 @@ export function getPolicy(db, id) {
 }
 
 // ---------- day math ----------
-/** Weekly off days for an employee: the holiday list's days, or the company default. */
+/** Weekly off days for an employee: their holiday list's days (even an explicit empty set), or the company default when they have no list. */
 export function weekendFor(db, emp) {
   if (emp.holiday_list_id) {
     const hl = db.prepare('SELECT weekly_off FROM holiday_lists WHERE id = ?').get(emp.holiday_list_id);
-    const w = hl ? JSON.parse(hl.weekly_off) : [];
-    if (w.length) return w;
+    if (hl) return JSON.parse(hl.weekly_off || '[]');
   }
   return JSON.parse(getSetting(db, 'weekly_off') ?? '[0,6]');
+}
+
+/**
+ * Marital-status eligibility of a leave type for an employee.
+ * Returns an error message, or null when the employee may use the type.
+ */
+export function maritalEligibilityError(emp, type) {
+  const elig = type?.marital_eligibility ?? 'Any';
+  if (!elig || elig === 'Any') return null;
+  if (!emp?.marital_status) {
+    return `This leave type is only available to ${elig.toLowerCase()} employees — please set ${emp.first_name}'s marital status to ${elig} first`;
+  }
+  if (emp.marital_status !== elig) return `This leave type is only available to ${elig.toLowerCase()} employees`;
+  return null;
 }
 
 /** Mandatory holidays (optional holidays do not remove days) from the employee's list. */
@@ -116,11 +130,15 @@ export function leaveSummary(db, employeeId) {
       )
       .get(emp.id, t.id);
     const pending = pendingDays(db, emp.id, t.id);
+    const maritalError = maritalEligibilityError(emp, t);
     return {
       leaveTypeId: t.id,
       nameEn: t.name_en,
       nameAr: t.name_ar,
       color: t.color,
+      maritalEligibility: t.marital_eligibility ?? 'Any',
+      eligible: !maritalError,
+      maritalError,
       isLwp: !!t.is_lwp,
       total: s.total,
       used: s.used,
@@ -129,7 +147,7 @@ export function leaveSummary(db, employeeId) {
       pending,
       balance: s.balance,
       available: s.balance - pending,
-      selectable: s.balance > 0 || !!t.is_lwp,
+      selectable: !maritalError && (s.balance > 0 || !!t.is_lwp),
     };
   });
 }
@@ -168,6 +186,8 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   if (!type.is_active) errors.push('This leave type is inactive');
   if (errors.length) return { errors, warnings, emp, type };
 
+  const maritalError = maritalEligibilityError(emp, type);
+  if (maritalError) errors.push(maritalError);
   if (from < emp.joining_date) errors.push('Leave cannot start before the joining date');
   if (emp.relieving_date && to > emp.relieving_date) errors.push('Leave cannot run past the relieving date');
   if (mode === 'submit') {
@@ -216,11 +236,11 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   const att = db
     .prepare(
       `SELECT att_date, status FROM attendance
-       WHERE employee_id = ? AND att_date BETWEEN ? AND ? AND status IN ('Present','Work From Home')
+       WHERE employee_id = ? AND att_date BETWEEN ? AND ? AND status IN (${PRESENT_CODES.map(() => '?').join(',')})
        ORDER BY att_date LIMIT 1`,
     )
-    .get(emp.id, from, to);
-  if (att) errors.push(`Attendance is already marked ${att.status} on ${att.att_date}, so leave cannot cover that day`);
+    .get(emp.id, from, to, ...PRESENT_CODES);
+  if (att) errors.push(`Attendance is already marked ${statusLabel(att.status)} (${att.status}) on ${att.att_date}, so leave cannot cover that day`);
 
   const approverId = input.approverId != null && input.approverId !== '' ? Number(input.approverId) : resolveApprover(db, emp);
   if (!approverId) {
@@ -252,12 +272,12 @@ function applyLeaveToAttendance(db, app, calc, emp, now) {
   for (const day of calc.breakdown) {
     if (day.value === 0) continue;
     const isHalf = day.reason === 'half_day';
-    const status = isHalf ? 'Half Day' : 'On Leave';
-    const remaining = isHalf ? 'On Leave' : null;
+    const status = isHalf ? 'HP' : 'LV';
+    const remaining = null;
     const existing = db.prepare('SELECT * FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, day.date);
     if (existing) {
-      if (existing.status === 'Present' || existing.status === 'Work From Home') {
-        throw conflict(`Attendance is already ${existing.status} on ${day.date}`);
+      if (PRESENT_CODES.includes(existing.status)) {
+        throw conflict(`Attendance is already marked ${statusLabel(existing.status)} (${existing.status}) on ${day.date}`);
       }
       db.prepare(
         `UPDATE attendance SET status = ?, remaining_half_status = ?, leave_type_id = ?, leave_application_id = ?,
@@ -430,7 +450,7 @@ const TYPE_FIELDS = {
   isLwp: 'is_lwp', isOptional: 'is_optional', isCompensatory: 'is_compensatory', includeHolidays: 'include_holidays',
   allowNegative: 'allow_negative', allowHalfDay: 'allow_half_day', carryForward: 'carry_forward', carryForwardMax: 'carry_forward_max',
   carryForwardExpiryDays: 'carry_forward_expiry_days', earnedLeave: 'earned_leave', earnedFrequency: 'earned_frequency',
-  encashable: 'encashable', color: 'color', icon: 'icon', isActive: 'is_active',
+  encashable: 'encashable', color: 'color', icon: 'icon', isActive: 'is_active', maritalEligibility: 'marital_eligibility',
 };
 
 function typeValues(raw, base = {}) {
@@ -440,6 +460,11 @@ function typeValues(raw, base = {}) {
   for (const [k, col] of Object.entries(TYPE_FIELDS)) {
     if (raw[k] === undefined) continue;
     if (['isLwp', 'isOptional', 'isCompensatory', 'includeHolidays', 'allowNegative', 'allowHalfDay', 'carryForward', 'earnedLeave', 'encashable', 'isActive'].includes(k)) v[col] = raw[k] ? 1 : 0;
+    else if (k === 'maritalEligibility') {
+      const elig = String(raw[k] ?? 'Any').trim();
+      if (!['Any', 'Single', 'Married'].includes(elig)) throw bad('Marital eligibility must be Any, Single or Married');
+      v[col] = elig;
+    }
     else if (['color', 'icon', 'earnedFrequency'].includes(k)) v[col] = String(raw[k]).slice(0, 40);
     else {
       const n = Number(raw[k]);
@@ -503,7 +528,15 @@ function policyRowsInput(db, rows) {
     if (type.max_leaves_per_period > 0 && annual > type.max_leaves_per_period) {
       throw bad(`${type.name_en} allows at most ${type.max_leaves_per_period} days; ${annual} exceeds the leave type maximum`);
     }
-    return { leaveTypeId: type.id, annual };
+    let annualMarried = null;
+    if (r.annualMarried !== undefined && r.annualMarried !== null && r.annualMarried !== '') {
+      annualMarried = Number(r.annualMarried);
+      if (!Number.isFinite(annualMarried) || annualMarried < 0) throw bad(`Married allocation for ${type.name_en} must be 0 or more`);
+      if (type.max_leaves_per_period > 0 && annualMarried > type.max_leaves_per_period) {
+        throw bad(`Married allocation for ${type.name_en} (${annualMarried}) exceeds it — the leave type maximum is ${type.max_leaves_per_period}`);
+      }
+    }
+    return { leaveTypeId: type.id, annual, annualMarried };
   });
 }
 
@@ -517,7 +550,7 @@ export const policyService = {
   get(db, id) {
     const p = getPolicy(db, id);
     const rows = db.prepare(
-      `SELECT r.leave_type_id, r.annual_allocation, t.name_en, t.name_ar, t.max_leaves_per_period
+      `SELECT r.leave_type_id, r.annual_allocation, r.annual_allocation_married, t.name_en, t.name_ar, t.max_leaves_per_period, t.marital_eligibility
        FROM leave_policy_rows r JOIN leave_types t ON t.id = r.leave_type_id WHERE r.policy_id = ? ORDER BY t.name_en`,
     ).all(p.id);
     return { ...p, rows };
@@ -531,7 +564,7 @@ export const policyService = {
       const now = clock.now();
       const r = db.prepare("INSERT INTO leave_policies (name, status, created_at, updated_at) VALUES (?, 'Draft', ?, ?)").run(name, now, now);
       const id = Number(r.lastInsertRowid);
-      for (const row of rows) db.prepare('INSERT INTO leave_policy_rows (policy_id, leave_type_id, annual_allocation) VALUES (?,?,?)').run(id, row.leaveTypeId, row.annual);
+      for (const row of rows) db.prepare('INSERT INTO leave_policy_rows (policy_id, leave_type_id, annual_allocation, annual_allocation_married) VALUES (?,?,?,?)').run(id, row.leaveTypeId, row.annual, row.annualMarried);
       return this.get(db, id);
     });
   },
@@ -546,7 +579,7 @@ export const policyService = {
       } else if (raw.rows !== undefined) {
         const rows = policyRowsInput(db, raw.rows);
         db.prepare('DELETE FROM leave_policy_rows WHERE policy_id = ?').run(p.id);
-        for (const row of rows) db.prepare('INSERT INTO leave_policy_rows (policy_id, leave_type_id, annual_allocation) VALUES (?,?,?)').run(p.id, row.leaveTypeId, row.annual);
+        for (const row of rows) db.prepare('INSERT INTO leave_policy_rows (policy_id, leave_type_id, annual_allocation, annual_allocation_married) VALUES (?,?,?,?)').run(p.id, row.leaveTypeId, row.annual, row.annualMarried);
       }
       db.prepare('UPDATE leave_policies SET name = ?, updated_at = ? WHERE id = ?').run(name, clock.now(), p.id);
       audit(db, 'leave_policy', p.id, 'update', { locked: p.status === 'Submitted' });
@@ -563,25 +596,58 @@ export const policyService = {
       return this.get(db, p.id);
     });
   },
+  remove(db, id) {
+    return transaction(db, () => {
+      const p = getPolicy(db, id);
+      if (p.status === 'Submitted') throw conflict('A submitted policy cannot be deleted. Its rows are locked; cancel its assignments instead.');
+      if (db.prepare('SELECT 1 FROM leave_policy_assignments WHERE policy_id = ? LIMIT 1').get(p.id)) throw conflict('This policy has assignments and cannot be deleted.');
+      db.prepare('DELETE FROM leave_policy_rows WHERE policy_id = ?').run(p.id);
+      db.prepare('DELETE FROM leave_policies WHERE id = ?').run(p.id);
+      audit(db, 'leave_policy', p.id, 'delete', { name: p.name });
+      return { ok: true };
+    });
+  },
 };
 
 // ---------- allocation ----------
-/** Per-row amounts for a policy over a period. Pro-rated from the joining date when the employee joins mid-period. */
+/**
+ * Per-row amounts for a policy over a period. Pro-rated from the joining date when the
+ * employee joins mid-period. Married employees get the married amount where a row has
+ * one. Leave types the employee is not eligible for (marital status) are not allocated:
+ * they are listed in `skipped` instead of `rows`.
+ */
 export function policyPlan(db, emp, policy, fromDate, toDate) {
   const start = emp.joining_date > fromDate ? emp.joining_date : fromDate;
   const prorated = start !== fromDate;
   const frac = (daysBetween(start, toDate) + 1) / (daysBetween(fromDate, toDate) + 1);
-  const rows = db.prepare('SELECT leave_type_id, annual_allocation FROM leave_policy_rows WHERE policy_id = ?').all(policy.id);
+  const rows = db.prepare(
+    `SELECT r.leave_type_id, r.annual_allocation, r.annual_allocation_married, t.marital_eligibility, t.name_en
+     FROM leave_policy_rows r JOIN leave_types t ON t.id = r.leave_type_id WHERE r.policy_id = ?`,
+  ).all(policy.id);
+  const out = [];
+  const skipped = [];
+  for (const r of rows) {
+    if (r.marital_eligibility && r.marital_eligibility !== 'Any' && emp.marital_status !== r.marital_eligibility) {
+      skipped.push({ leaveTypeId: r.leave_type_id, nameEn: r.name_en, maritalEligibility: r.marital_eligibility, reason: `Only available to ${r.marital_eligibility.toLowerCase()} employees` });
+      continue;
+    }
+    const base = emp.marital_status === 'Married' && r.annual_allocation_married != null ? r.annual_allocation_married : r.annual_allocation;
+    out.push({ leaveTypeId: r.leave_type_id, amount: prorated ? floorHalf(base * frac) : base });
+  }
   return {
     start,
     prorated,
     fraction: prorated ? Math.round(frac * 1000) / 1000 : 1,
-    rows: rows.map((r) => ({ leaveTypeId: r.leave_type_id, amount: prorated ? floorHalf(r.annual_allocation * frac) : r.annual_allocation })),
+    rows: out,
+    skipped,
   };
 }
 
 function insertAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate, leaves, policyAssignmentId = null }) {
   const type = getLeaveType(db, leaveTypeId);
+  const emp = getEmployee(db, employeeId);
+  const maritalError = maritalEligibilityError(emp, type);
+  if (maritalError) throw bad(maritalError);
   if (type.max_leaves_per_period > 0 && leaves > type.max_leaves_per_period) {
     throw bad(`${type.name_en} allows at most ${type.max_leaves_per_period} days per period`);
   }
@@ -698,7 +764,7 @@ export function bulkPreview(db, f) {
     const { eligible, skipped } = eligibleForBulk(db, 'policy', f);
     const rows = eligible.map((e) => {
       const plan = policyPlan(db, e, policy, f.fromDate, f.toDate);
-      return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), start: plan.start, prorated: plan.prorated, amounts: plan.rows };
+      return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), start: plan.start, prorated: plan.prorated, amounts: plan.rows, skippedTypes: plan.skipped };
     });
     return { mode: 'policy', rows, skipped };
   }
@@ -708,11 +774,13 @@ export function bulkPreview(db, f) {
     if (!(days > 0)) throw bad('Days must be greater than 0');
     if (type.max_leaves_per_period > 0 && days > type.max_leaves_per_period) throw bad(`${type.name_en} allows at most ${type.max_leaves_per_period} days`);
     const { eligible, skipped } = eligibleForBulk(db, 'type', f);
-    return {
-      mode: 'type',
-      rows: eligible.map((e) => ({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), amounts: [{ leaveTypeId: type.id, amount: days }] })),
-      skipped,
-    };
+    const rows = [];
+    for (const e of eligible) {
+      const maritalError = maritalEligibilityError(e, type);
+      if (maritalError) skipped.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), reason: maritalError });
+      else rows.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), amounts: [{ leaveTypeId: type.id, amount: days }] });
+    }
+    return { mode: 'type', rows, skipped };
   }
   throw bad('Choose a bulk mode');
 }
@@ -767,8 +835,10 @@ export const blockListService = {
   },
   create(db, raw) {
     if (!isDate(raw.fromDate) || !isDate(raw.toDate) || raw.fromDate > raw.toDate) throw bad('Enter a valid period');
+    const deptId = raw.departmentId ? Number(raw.departmentId) : null;
+    if (deptId && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(deptId)) throw bad('Department not found');
     const r = db.prepare('INSERT INTO leave_block_list (from_date, to_date, department_id, reason) VALUES (?,?,?,?)').run(
-      raw.fromDate, raw.toDate, raw.departmentId ? Number(raw.departmentId) : null, String(raw.reason ?? '').slice(0, 200),
+      raw.fromDate, raw.toDate, deptId, String(raw.reason ?? '').trim().slice(0, 200),
     );
     return { id: Number(r.lastInsertRowid) };
   },
