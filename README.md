@@ -70,7 +70,7 @@ Databases are migrated automatically on startup (`PRAGMA user_version`). Version
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (75 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
+    npm test     # Node 22 built-in test runner (77 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
                  # marital rules, leave-type audiences, database reset, the ten codes,
                  # the v1→v2 migration and the HTTP API)
 

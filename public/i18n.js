@@ -128,6 +128,7 @@ export const T = {
   lastName: ['Last name', 'اسم العائلة'],
   familyName: ['Family name / surname', 'اسم العائلة'],
   fullNameAr: ['Full name (Arabic)', 'الاسم الكامل (بالعربية)'],
+  fullName: ['Full name', 'الاسم الكامل'],
   noEmployees: ['No employees yet', 'لا يوجد موظفون بعد'],
   noEmployeesHint: ['Add your first employee, or load demo data to explore.', 'أضف أول موظف، أو حمّل بيانات تجريبية للاستكشاف.'],
   loadDemo: ['Load demo data', 'تحميل بيانات تجريبية'],

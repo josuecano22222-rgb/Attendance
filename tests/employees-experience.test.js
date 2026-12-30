@@ -122,3 +122,27 @@ describe('column-visibility panel: fixed three-column row grid', () => {
     assert.equal((thBlock.match(/data-lock/g) || []).length, 2, 'exactly Employee ID and Name are locked');
   });
 });
+
+describe('full name is derived, not entered', () => {
+  test('Arabic full name auto-populates from parts; explicit Arabic survives edits', () => {
+    const { db, emp } = setup();
+    const a = emp({ firstName: 'Sara', middleName: 'Ali', lastName: 'Khalil' });
+    assert.equal(peopleService.get(db, a.id).full_name_ar, 'Sara Ali Khalil', 'derived from title/first/middle/last when omitted');
+    const b = emp({ firstName: 'Ahmed', lastName: 'Ali', fullNameAr: 'أحمد علي' });
+    assert.equal(peopleService.get(db, b.id).full_name_ar, 'أحمد علي', 'explicit Arabic-script name preserved');
+
+    // Edit without fullNameAr (the form no longer sends it) must not clobber the stored Arabic name.
+    peopleService.update(db, b.id, { firstName: 'Ahmed', lastName: 'Ali', joiningDate: '2025-01-01' });
+    assert.equal(peopleService.get(db, b.id).full_name_ar, 'أحمد علي');
+
+    // …while an auto-derived name follows renamed parts.
+    peopleService.update(db, a.id, { firstName: 'Sara', middleName: 'Ali', lastName: 'Nasser', joiningDate: '2025-01-01' });
+    assert.equal(peopleService.get(db, a.id).full_name_ar, 'Sara Ali Nasser');
+  });
+
+  test('the form no longer renders a manual full-name input', () => {
+    const page = pub('pages-people.js');
+    assert.ok(!page.includes('name="fullNameAr"'), 'no manual full-name input in the form');
+    assert.ok(page.includes('e.full_name_ar || e.full_name'), 'profile falls back to the derived name');
+  });
+});

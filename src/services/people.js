@@ -81,7 +81,8 @@ function employeeToRaw(e) {
 }
 
 const LIST_SQL = `
-  SELECT e.id, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
+  SELECT e.id, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name,
+         COALESCE(NULLIF(e.full_name_ar, ''), trim(e.title || ' ' || e.first_name || ' ' || e.middle_name || ' ' || e.last_name)) AS full_name_ar,
          e.marital_status, e.status, e.joining_date, e.relieving_date, e.email, e.phone, e.device_id, e.created_at,
          e.department_id, e.branch_id, e.designation_id, e.reports_to_id, e.leave_approver_id,
          d.name_en AS department_en, d.name_ar AS department_ar,
@@ -169,7 +170,7 @@ export const peopleService = {
     return transaction(db, () => {
       const cur = db.prepare('SELECT * FROM employees WHERE id = ?').get(Number(id));
       if (!cur) throw notFound('Employee not found');
-      const v = validateEmployee(db, { ...raw, employeeNumber: cur.employee_number }, cur.id);
+      const v = validateEmployee(db, { fullNameAr: cur.full_name_ar, ...raw, employeeNumber: cur.employee_number }, cur.id);
       const cycle = (mgr) => {
         let c = mgr;
         for (let i = 0; c && i < 1000; i++) {

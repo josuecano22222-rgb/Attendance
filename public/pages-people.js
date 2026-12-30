@@ -233,7 +233,6 @@ export function employeeForm(emp = null) {
       ${field(t('middleName'), `<input name="middleName" value="${esc(e.middle_name ?? '')}">`)}
       ${field(t('lastName'), `<input name="lastName" value="${esc(e.last_name ?? '')}">`)}
       ${field(t('familyName'), `<input name="familyName" value="${esc(e.family_name ?? '')}">`)}
-      ${field(t('fullNameAr'), `<input name="fullNameAr" dir="rtl" value="${esc(e.full_name_ar ?? '')}">`)}
       ${field(t('maritalStatus'), `<select name="maritalStatus">${opts([{ v: '', l: '—' }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, e.marital_status ?? '')}</select>`)}
       ${field(t('email'), `<input type="email" name="email" value="${esc(e.email ?? '')}">`)}
       ${field(t('phone'), `<input name="phone" value="${esc(e.phone ?? '')}">`)}
@@ -305,7 +304,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     overview: `<div class="grid cols-2">
       <section class="card"><h2>${esc(t('personalInfo'))}</h2><div class="form-grid">${[
         [t('employeeId'), esc(e.employee_number)],
-        [t('fullNameAr'), e.full_name_ar ? `<span dir="rtl">${esc(e.full_name_ar)}</span>` : ''],
+        [t('fullName'), (e.full_name_ar || e.full_name) ? esc(e.full_name_ar || e.full_name) : ''],
         [t('maritalStatus'), e.marital_status ? esc(t(e.marital_status === 'Married' ? 'married' : 'single')) : ''],
         [t('email'), esc(e.email)],
         [t('phone'), esc(e.phone)],
