@@ -1,5 +1,5 @@
 import { bad, notFound } from '../core/errors.js';
-import { getAllSettings, setSetting } from '../services/common.js';
+import { getAllSettings, setSetting, resetDatabase } from '../services/common.js';
 import { peopleService, holidayService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
@@ -75,6 +75,14 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/demo', () => {
     if (hasData(db)) throw bad('Demo data can only be loaded into an empty database');
     return seedDemo(db, clock);
+  });
+
+  // Erases every record in the database. Guarded server-side: the request body
+  // must carry { confirmation: 'DELETE' } (the settings UI asks the user to type it).
+  add('POST', '/api/settings/reset-database', ({ body }) => {
+    const result = resetDatabase(db, body?.confirmation);
+    console.warn(`[settings] Database erased from Settings: ${result.tables} tables cleared`);
+    return result;
   });
 
   // ---- dashboard ----

@@ -116,6 +116,10 @@ async function pageSettings(m) {
       </div></section>
       <div class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button></div>
     </form>
+    <section class="card danger-zone" style="margin-top:14px"><h2>${esc(t('databaseSettings'))}</h2>
+      <p class="muted">${esc(t('resetDatabaseWarning'))}</p>
+      <div class="row"><button class="btn danger" type="button" id="reset-db">${esc(t('resetDatabase'))}</button></div>
+    </section>
     <section class="card" style="margin-top:14px"><h2>${esc(t('emailOutbox'))}</h2>${outbox.length ? `<div class="table-wrap" style="border:none"><table><tbody>${outbox.map((o) => `<tr><td class="small num">${esc(String(o.created_at).slice(0, 16).replace('T', ' '))}</td><td>${esc(o.subject)}</td><td class="small">${esc(o.to_address || '—')}</td><td><span class="chip st-warn">${esc(o.status)}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
   $('#sf').onsubmit = async (e) => {
     e.preventDefault();
@@ -133,6 +137,27 @@ async function pageSettings(m) {
     await saveSettings(body);
     toast(t('savedOk'));
   };
+  $('#reset-db').onclick = () => modal(t('resetDatabase'), `
+    <p>${esc(t('resetDatabaseWarning'))}</p>
+    <label class="field"><span>${esc(t('typeToConfirmReset'))}</span><input id="reset-confirm" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
+    <div class="row" style="margin-top:12px"><button class="btn danger" id="reset-go" disabled>${esc(t('resetDatabaseGo'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div>`, {
+    onMount: (ov, close) => {
+      const input = $('#reset-confirm', ov);
+      const go = $('#reset-go', ov);
+      input.addEventListener('input', () => { go.disabled = input.value.trim() !== 'DELETE'; });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); });
+      go.onclick = async () => {
+        go.disabled = true;
+        try {
+          await post('/settings/reset-database', { confirmation: input.value.trim() });
+          close();
+          toast(t('databaseReset') + ' ✓');
+          location.reload();
+        } catch (e) { fail(e); go.disabled = false; }
+      };
+      input.focus();
+    },
+  });
 }
 
 // ---------- Ctrl+K palette ----------

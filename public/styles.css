@@ -244,3 +244,7 @@ table.tt-view td, table.tt-view th { padding: 7px 8px; border-bottom: 1px solid 
 .scope-picker { display: grid; gap: 2px; max-height: 190px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 8px; }
 .scope-picker .check { padding: 3px 4px; border-radius: 6px; }
 .scope-picker .check:hover { background: var(--surface); }
+
+/* ---------- settings: database danger zone ---------- */
+.danger-zone { border: 1px solid var(--absent); }
+.danger-zone h2 { color: var(--absent); }

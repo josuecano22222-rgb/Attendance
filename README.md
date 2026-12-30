@@ -52,15 +52,19 @@ Employees carry `Single` / `Married` marital status (blank allowed). Selecting r
 
 Every data table supports search, sorting, column visibility, paging, selection, and CSV export of the visible or selected rows.
 
+## Resetting the database
+
+Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, holidays, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone: export CSV backups first if you need a record. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
+
 ## Upgrading an existing database
 
 Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above.
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (49 tests: day math, ledger, policies,
-                 # marital rules, leave-type audiences, the ten codes, the v1→v2
-                 # migration and the HTTP API)
+    npm test     # Node 22 built-in test runner (52 tests: day math, ledger, policies,
+                 # marital rules, leave-type audiences, database reset, the ten codes,
+                 # the v1→v2 migration and the HTTP API)
 
 ## Status and placeholders
 
