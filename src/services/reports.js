@@ -1,6 +1,6 @@
 import { monthRange, dateRange, weekday, addDays, isDate } from '../core/dates.js';
 import { bad } from '../core/errors.js';
-import { holidayDates, weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
+import { weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
 import { CODES, PRESENT_CODES } from '../core/statuses.js';
 
 /** Employee x day matrix for one month, built from the attendance records and the employee's calendar. */
@@ -19,11 +19,10 @@ export function monthlySheet(db, clock, f) {
   const byKey = new Map(recs.map((r) => [`${r.employee_id}|${r.att_date}`, r]));
   const days = dateRange(from, to);
   const today = clock.today();
-  const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), H: 0, WO: 0, unmarked: 0, late: 0, early: 0 };
+  const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), WO: 0, unmarked: 0, late: 0, early: 0 };
 
   const rows = emps.map((e) => {
-    const hol = holidayDates(db, e, from, to);
-    const weekly = weekendFor(db, e);
+    const weekly = weekendFor(db);
     const cells = days.map((d) => {
       const rec = byKey.get(`${e.id}|${d}`);
       let code;
@@ -35,8 +34,7 @@ export function monthlySheet(db, clock, f) {
         leaveId = rec.leave_application_id;
         if (rec.late_entry) totals.late++;
         if (rec.early_exit) totals.early++;
-      } else if (hol.has(d)) code = 'H';
-      else if (weekly.includes(weekday(d))) code = 'WO';
+      } else if (weekly.includes(weekday(d))) code = 'WO';
       else code = d > today ? '' : '-';
       if (code === '-') totals.unmarked++;
       else if (code && code !== '' && code in totals) totals[code]++;

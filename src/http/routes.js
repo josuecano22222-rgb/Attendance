@@ -1,6 +1,6 @@
 import { bad, notFound } from '../core/errors.js';
 import { getAllSettings, setSetting, resetDatabase } from '../services/common.js';
-import { peopleService, holidayService } from '../services/people.js';
+import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
 import { monthlySheet, dashboard, toCsv } from '../services/reports.js';
@@ -64,7 +64,6 @@ export function buildRoutes({ db, clock }) {
     branches: peopleService.listBranches(db),
     designations: peopleService.listDesignations(db),
     leaveTypes: leave.leaveTypeService.list(db),
-    holidayLists: holidayService.lists(db),
     policies: leave.policyService.list(db),
     statuses: STATUSES,
     employees: db.prepare(`SELECT id, employee_number, first_name, last_name, full_name_ar, marital_status, department_id, status FROM employees ORDER BY first_name, last_name`).all(),
@@ -96,6 +95,7 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/employees/:id/profile', (c) => ({
     ...peopleService.profile(db, c.params.id),
     leaveSummary: leave.leaveSummary(db, c.params.id),
+    attendanceSummary: att.presentDayCounts(db, clock, c.params.id, {}),
     ledger: leave.ledgerRows(db, { employeeId: c.params.id }).slice(0, 200),
   }));
   add('PUT', '/api/employees/:id', (c) => peopleService.update(db, c.params.id, c.body));
@@ -116,15 +116,6 @@ export function buildRoutes({ db, clock }) {
   add('PUT', '/api/designations/:id', (c) => peopleService.updateDesignation(db, c.params.id, c.body));
   add('DELETE', '/api/designations/:id', (c) => peopleService.removeDesignation(db, c.params.id));
 
-  // ---- holidays ----
-  add('GET', '/api/holiday-lists', () => holidayService.lists(db));
-  add('POST', '/api/holiday-lists', (c) => holidayService.createList(db, c.body));
-  add('PUT', '/api/holiday-lists/:id', (c) => holidayService.updateList(db, c.params.id, c.body));
-  add('DELETE', '/api/holiday-lists/:id', (c) => holidayService.removeList(db, c.params.id));
-  add('GET', '/api/holiday-lists/:id/holidays', (c) => holidayService.holidays(db, c.params.id));
-  add('POST', '/api/holiday-lists/:id/holidays', (c) => holidayService.addHoliday(db, c.params.id, c.body));
-  add('DELETE', '/api/holidays/:id', (c) => holidayService.removeHoliday(db, c.params.id));
-
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
   add('POST', '/api/attendance', (c) => att.markAttendance(db, clock, c.body));
@@ -132,6 +123,8 @@ export function buildRoutes({ db, clock }) {
   add('PUT', '/api/attendance/:id', (c) => att.updateAttendance(db, clock, c.params.id, c.body));
   add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id));
   add('GET', '/api/attendance-tool', (c) => att.attendanceTool(db, clock, c.query));
+  add('GET', '/api/attendance/daily', (c) => att.dailyStatus(db, clock, c.query.date));
+  add('POST', '/api/attendance/missing-alerts', (c) => att.sendMissingAlerts(db, clock, c.body?.date));
   add('POST', '/api/attendance-tool/mark', (c) => att.markBulk(db, clock, c.body));
   add('GET', '/api/reports/monthly', (c) => monthlySheet(db, clock, c.query));
 

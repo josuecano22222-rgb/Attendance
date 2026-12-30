@@ -59,7 +59,7 @@ const DEFAULT_SETTINGS = {
 
 /**
  * Erases ALL data from the database: every row in every application table
- * (employees, attendance, leave, policies, holidays, notifications, audit
+ * (employees, attendance, leave, policies, notifications, audit
  * log, outbox, …), ID sequences restart at 1, and factory settings are
  * restored. The schema itself is untouched, so the database is immediately
  * usable again (including loading demo data). This is irreversible.

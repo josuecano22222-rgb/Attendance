@@ -1,13 +1,13 @@
 import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText } from './core.js';
-import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments, pageSimpleMaster, pageHolidays } from './pages-people.js';
-import { pageAttendance, pageTool, pageMonthly } from './pages-attendance.js';
+import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments, pageSimpleMaster } from './pages-people.js';
+import { pageAttendance, pageTool, pageMonthly, pageDailyAttendance } from './pages-attendance.js';
 import { enhanceTables } from './tables.js';
 import { pageLeaveList, pageLeaveNew, pageLedger, pageBulk, pagePolicies, pageLeaveTypes, pageBlock } from './pages-leave.js';
 
 const NAV = [
-  { group: 'attendance', items: [['dashboard', '#/dashboard', '◧'], ['attendance', '#/attendance', '▦'], ['attendanceTool', '#/attendance-tool', '✓'], ['monthlySheet', '#/reports/monthly', '▤']] },
+  { group: 'attendance', items: [['dashboard', '#/dashboard', '◧'], ['attendance', '#/attendance', '▦'], ['attendanceTool', '#/attendance-tool', '✓'], ['dailyAttendance', '#/attendance/daily', '◷'], ['monthlySheet', '#/reports/monthly', '▤']] },
   { group: 'leave', items: [['leaveApplications', '#/leave', '✉'], ['newApplication', '#/leave/new', '＋'], ['ledger', '#/leave/ledger', '≡'], ['bulkAllocation', '#/leave/bulk', '⊞'], ['policies', '#/leave/policies', '§'], ['leaveTypes', '#/leave/types', '◔'], ['blockList', '#/leave/block', '⊘']] },
-  { group: 'employees', items: [['employees', '#/employees', '☺'], ['departments', '#/org/departments', '⌂'], ['branches', '#/org/branches', '⚑'], ['designations', '#/org/designations', '★'], ['holidays', '#/org/holidays', '☀']] },
+  { group: 'employees', items: [['employees', '#/employees', '☺'], ['departments', '#/org/departments', '⌂'], ['branches', '#/org/branches', '⚑'], ['designations', '#/org/designations', '★']] },
   { group: 'settings', items: [['settings', '#/settings', '⚙']] },
 ];
 const GROUP_LABEL = { attendance: 'attendance', leave: 'leave', employees: 'employees', settings: 'settings' };
@@ -203,6 +203,7 @@ function openPalette() {
 function resolve([a, b, c]) {
   if (!a || a === 'dashboard') return pageDashboard;
   if (a === 'attendance' && !b) return pageAttendance;
+  if (a === 'attendance' && b === 'daily') return pageDailyAttendance;
   if (a === 'attendance-tool') return pageTool;
   if (a === 'reports' && b === 'monthly') return pageMonthly;
   if (a === 'leave') {
@@ -213,7 +214,7 @@ function resolve([a, b, c]) {
   if (a === 'employees' && !b) return pageEmployees;
   if (a === 'employees' && b) return (m, q) => pageEmployeeProfile(m, b, c);
   if (a === 'org') {
-    const map = { departments: pageDepartments, branches: pageSimpleMaster('branches'), designations: pageSimpleMaster('designations'), holidays: pageHolidays };
+    const map = { departments: pageDepartments, branches: pageSimpleMaster('branches'), designations: pageSimpleMaster('designations') };
     return map[b] ?? null;
   }
   if (a === 'settings') return pageSettings;

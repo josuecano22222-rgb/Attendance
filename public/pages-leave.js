@@ -114,7 +114,7 @@ export async function pageLeaveNew(m, q) {
     const r = await post('/leave-applications/validate', body);
     const counted = r.breakdown.filter((b) => b.value > 0).length;
     const chips = r.breakdown.map((b) => {
-      const label = b.value === 0 ? (b.reason === 'holiday' ? t('dayHoliday') : t('dayWeekly')) : b.value === 0.5 ? t('dayHalf') : t('dayCounted');
+      const label = b.value === 0 ? t('dayWeekly') : b.value === 0.5 ? t('dayHalf') : t('dayCounted');
       return `<span class="${b.value === 0 ? 'ded' : ''}" title="${esc(b.reason ?? '')}">${esc(fmtDate(b.date))} · ${esc(label)}</span>`;
     }).join('');
     const before = r.balanceBefore - r.pending;
@@ -309,7 +309,7 @@ export async function pageLeaveTypes(m) {
       s.employeeIds.length ? `${t('assignedEmployees')}: ${shortNames(empNames)}` : '',
       s.departmentIds.length ? `${t('assignedDepartments')}: ${shortNames(deptNames)}` : '',
       x.marital_eligibility && x.marital_eligibility !== 'Any' && `${t('maritalEligibility')}: ${t(x.marital_eligibility === 'Married' ? 'married' : 'single')}`,
-      x.is_lwp && t('isLwp'), x.include_holidays && t('includeHolidays'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf'),
+      x.is_lwp && t('isLwp'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf'),
     ].filter(Boolean).join(' · ');
   };
   m.innerHTML = head(t('leaveTypes'), t('leave'), `<button class="btn primary" id="nt">＋ ${esc(t('create'))}</button>`) +
@@ -335,7 +335,6 @@ export async function pageLeaveTypes(m) {
     ${field(t('maxContinuous'), `<input type="number" min="0" name="maxContinuousDays" value="${x.max_continuous_days ?? 0}">`)}
     ${field(t('color'), `<input type="color" name="color" value="${esc(x.color ?? '#2563eb')}">`)}
     <label class="check"><input type="checkbox" name="isLwp" ${x.is_lwp ? 'checked' : ''}> ${esc(t('isLwp'))}</label>
-    <label class="check"><input type="checkbox" name="includeHolidays" ${x.include_holidays ? 'checked' : ''}> ${esc(t('includeHolidays'))}</label>
     <label class="check"><input type="checkbox" name="allowNegative" ${x.allow_negative ? 'checked' : ''}> ${esc(t('allowNegative'))}</label>
     <label class="check"><input type="checkbox" name="allowHalfDay" ${x.allow_half_day === 0 ? '' : 'checked'}> ${esc(t('allowHalf'))}</label>
     <label class="check"><input type="checkbox" name="isActive" ${x.is_active === 0 ? '' : 'checked'}> ${esc(t('active'))}</label>

@@ -35,12 +35,8 @@ export function getPolicy(db, id) {
 }
 
 // ---------- day math ----------
-/** Weekly off days for an employee: their holiday list's days (even an explicit empty set), or the company default when they have no list. */
-export function weekendFor(db, emp) {
-  if (emp.holiday_list_id) {
-    const hl = db.prepare('SELECT weekly_off FROM holiday_lists WHERE id = ?').get(emp.holiday_list_id);
-    if (hl) return JSON.parse(hl.weekly_off || '[]');
-  }
+/** Weekly off days: the company-wide setting (weekday numbers, 0 = Sunday). */
+export function weekendFor(db) {
   return JSON.parse(getSetting(db, 'weekly_off') ?? '[0,6]');
 }
 
@@ -162,43 +158,28 @@ export function leaveTypeEligibilityError(db, emp, type) {
 export const eligibilityError = leaveTypeEligibilityError;
 export const isEligibleForLeaveType = (db, emp, type) => !leaveTypeEligibilityError(db, emp, type);
 
-/** Mandatory holidays (optional holidays do not remove days) from the employee's list. */
-export function holidayDates(db, emp, from, to) {
-  const set = new Set();
-  if (!emp.holiday_list_id) return set;
-  const rows = db
-    .prepare('SELECT holiday_date FROM holidays WHERE holiday_list_id = ? AND holiday_date BETWEEN ? AND ? AND is_optional = 0')
-    .all(emp.holiday_list_id, from, to);
-  for (const r of rows) set.add(r.holiday_date);
-  return set;
-}
-
-/** Non-working status of a single day for an employee. */
+/** Non-working status of a single day: 'weekly_off' when the company weekly-off setting covers it, else null. */
 export function nonWorkingReason(db, emp, date) {
-  if (holidayDates(db, emp, date, date).has(date)) return 'holiday';
-  if (weekendFor(db, emp).includes(weekday(date))) return 'weekly_off';
+  if (weekendFor(db).includes(weekday(date))) return 'weekly_off';
   return null;
 }
 
 /**
- * Counts leave days. Weekly offs and holidays are skipped unless the leave type includes them.
+ * Counts leave days. Weekly off days are never counted.
  * A half-day date counts 0.5.
  */
-export function calcLeaveDays({ from, to, halfDay, halfDate, leaveType, weekendDays, holidays }) {
+export function calcLeaveDays({ from, to, halfDay, halfDate, weekendDays }) {
   const breakdown = [];
   let days = 0;
   for (const d of dateRange(from, to)) {
-    const weekly = weekendDays.includes(weekday(d));
-    const holiday = holidays.has(d);
-    if ((weekly || holiday) && !leaveType.include_holidays) {
-      breakdown.push({ date: d, value: 0, reason: holiday ? 'holiday' : 'weekly_off' });
+    if (weekendDays.includes(weekday(d))) {
+      breakdown.push({ date: d, value: 0, reason: 'weekly_off' });
       continue;
     }
     const isHalf = halfDay && d === halfDate;
     const value = isHalf ? 0.5 : 1;
     days += value;
-    const reason = isHalf ? 'half_day' : holiday ? 'counted_holiday' : weekly ? 'counted_weekly_off' : 'working';
-    breakdown.push({ date: d, value, reason });
+    breakdown.push({ date: d, value, reason: isHalf ? 'half_day' : 'working' });
   }
   return { days, breakdown };
 }
@@ -317,14 +298,13 @@ export function validateApplication(db, clock, input, mode = 'submit') {
     if (!isDate(halfDate) || halfDate < from || halfDate > to) errors.push('The half-day date must fall inside the leave range');
   }
 
-  const weekendDays = weekendFor(db, emp);
-  const holidays = holidayDates(db, emp, from, to);
+  const weekendDays = weekendFor(db);
   const validHalf = isHalf && isDate(halfDate) && halfDate >= from && halfDate <= to;
-  const calc = calcLeaveDays({ from, to, halfDay: validHalf, halfDate, leaveType: type, weekendDays, holidays });
-  if (calc.days <= 0) errors.push('No working days in this range (weekly offs and holidays are excluded)');
+  const calc = calcLeaveDays({ from, to, halfDay: validHalf, halfDate, weekendDays });
+  if (calc.days <= 0) errors.push('No working days in this range (weekly offs are excluded)');
   if (validHalf) {
     const hb = calc.breakdown.find((b) => b.date === halfDate);
-    if (hb && hb.value === 0) errors.push('The half-day date is a weekly off or holiday');
+    if (hb && hb.value === 0) errors.push('The half-day date is a weekly off');
   }
   if (type.max_continuous_days > 0 && calc.days > type.max_continuous_days) {
     errors.push(`${type.name_en} allows at most ${type.max_continuous_days} continuous days`);
@@ -560,7 +540,7 @@ export function listApplications(db, f = {}) {
 // ---------- leave types ----------
 const TYPE_FIELDS = {
   maxLeavesPerPeriod: 'max_leaves_per_period', applicableAfterDays: 'applicable_after_days', maxContinuousDays: 'max_continuous_days',
-  isLwp: 'is_lwp', isOptional: 'is_optional', isCompensatory: 'is_compensatory', includeHolidays: 'include_holidays',
+  isLwp: 'is_lwp', isOptional: 'is_optional', isCompensatory: 'is_compensatory',
   allowNegative: 'allow_negative', allowHalfDay: 'allow_half_day', carryForward: 'carry_forward', carryForwardMax: 'carry_forward_max',
   carryForwardExpiryDays: 'carry_forward_expiry_days', earnedLeave: 'earned_leave', earnedFrequency: 'earned_frequency',
   encashable: 'encashable', color: 'color', icon: 'icon', isActive: 'is_active', maritalEligibility: 'marital_eligibility',
@@ -640,7 +620,7 @@ function typeValues(raw, base = {}) {
   if (eff.nameAr !== undefined) v.name_ar = String(eff.nameAr).trim().slice(0, 120);
   for (const [k, col] of Object.entries(TYPE_FIELDS)) {
     if (eff[k] === undefined) continue;
-    if (['isLwp', 'isOptional', 'isCompensatory', 'includeHolidays', 'allowNegative', 'allowHalfDay', 'carryForward', 'earnedLeave', 'encashable', 'isActive'].includes(k)) v[col] = eff[k] ? 1 : 0;
+    if (['isLwp', 'isOptional', 'isCompensatory', 'allowNegative', 'allowHalfDay', 'carryForward', 'earnedLeave', 'encashable', 'isActive'].includes(k)) v[col] = eff[k] ? 1 : 0;
     else if (k === 'maritalEligibility') {
       const elig = String(eff[k] ?? 'Any').trim();
       if (!['Any', 'Single', 'Married'].includes(elig)) throw bad('Marital eligibility must be Any, Single or Married');

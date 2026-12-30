@@ -19,25 +19,6 @@ CREATE TABLE designations (
   name_ar TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE holiday_lists (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  from_date TEXT NOT NULL,
-  to_date TEXT NOT NULL,
-  weekly_off TEXT NOT NULL DEFAULT '[]',
-  CHECK (from_date <= to_date)
-);
-
-CREATE TABLE holidays (
-  id INTEGER PRIMARY KEY,
-  holiday_list_id INTEGER NOT NULL REFERENCES holiday_lists(id) ON DELETE CASCADE,
-  holiday_date TEXT NOT NULL,
-  description_en TEXT NOT NULL,
-  description_ar TEXT NOT NULL DEFAULT '',
-  is_optional INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (holiday_list_id, holiday_date)
-);
-
 CREATE TABLE departments (
   id INTEGER PRIMARY KEY,
   name_en TEXT NOT NULL UNIQUE,
@@ -62,7 +43,6 @@ CREATE TABLE employees (
   designation_id INTEGER REFERENCES designations(id) ON DELETE SET NULL,
   reports_to_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
   leave_approver_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
-  holiday_list_id INTEGER REFERENCES holiday_lists(id) ON DELETE SET NULL,
   joining_date TEXT NOT NULL,
   relieving_date TEXT,
   device_id TEXT NOT NULL DEFAULT '',
@@ -87,7 +67,6 @@ CREATE TABLE leave_types (
   is_lwp INTEGER NOT NULL DEFAULT 0,
   is_optional INTEGER NOT NULL DEFAULT 0,
   is_compensatory INTEGER NOT NULL DEFAULT 0,
-  include_holidays INTEGER NOT NULL DEFAULT 0,
   allow_negative INTEGER NOT NULL DEFAULT 0,
   allow_half_day INTEGER NOT NULL DEFAULT 1,
   carry_forward INTEGER NOT NULL DEFAULT 0,
@@ -351,4 +330,15 @@ CREATE TABLE leave_type_departments (
 );
 CREATE INDEX idx_leave_type_departments_department ON leave_type_departments(department_id);
 `,
+// v4: holidays are removed from the application entirely. Existing databases lose the
+// holiday tables and the holiday-related columns; fresh databases never get them (the v1
+// definitions above no longer include them), so every step is conditional.
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  if (hasColumn('employees', 'holiday_list_id')) db.exec('ALTER TABLE employees DROP COLUMN holiday_list_id');
+  if (hasColumn('leave_types', 'include_holidays')) db.exec('ALTER TABLE leave_types DROP COLUMN include_holidays');
+  db.exec('DROP TABLE IF EXISTS holidays');
+  db.exec('DROP TABLE IF EXISTS holiday_lists');
+},
 ];

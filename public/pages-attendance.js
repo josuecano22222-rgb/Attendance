@@ -207,7 +207,7 @@ export async function pageTool(m, q) {
 export async function pageMonthly(m, q) {
   const f = { month: q.month ?? S.meta.today.slice(0, 7), departmentId: q.departmentId ?? '' };
   const sheet = await get('/reports/monthly?' + qs(f));
-  // Each cell takes its colour from the status catalogue; H, WO and '-' keep neutral styles, future days stay blank.
+  // Each cell takes its colour from the status catalogue; WO and '-' keep neutral styles, future days stay blank.
   const cellStyle = (c) => { if (!c) return ''; const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
   const tot = sheet.totals;
   m.innerHTML = head(t('monthlySheet'), t('reports'), `<a class="btn sm" href="/api/export/monthly?${qs(f)}" download>⇩ ${esc(t('export'))}</a>`) +
@@ -218,11 +218,40 @@ export async function pageMonthly(m, q) {
     </div>
     <div class="legend sheet-legend" style="margin-bottom:10px">
       ${catalogue().map((x) => `<span title="${esc(x.hint)}"><i style="background:${esc(x.color)}"></i><b>${esc(x.code)}</b> ${esc(x.en)} · <span lang="ar">${esc(x.ar)}</span></span>`).join('')}
-      <span><i style="background:var(--surface-2)"></i>H / WO</span><span>- ${esc(t('unmarkedLegend'))}</span>
+      <span><i style="background:var(--surface-2)"></i>WO</span><span>- ${esc(t('unmarkedLegend'))}</span>
     </div>
     ${sheet.rows.length ? `<div class="table-wrap sheet"><table><thead><tr><th class="sticky-col">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
       ${sheet.rows.map((r) => `<tr><td class="sticky-col" style="white-space:nowrap"><a href="#/employees/${r.id}">${esc(r.name)}</a> <span class="muted small">${esc(r.employee_number)}</span></td>${r.cells.map((c) => `<td class="c${cellStyle(c.code)}" title="${esc(c.date)}">${c.attendanceId ? `<a href="#/attendance?from=${c.date}&to=${c.date}" style="color:inherit">${esc(c.code)}</a>` : esc(c.code)}</td>`).join('')}</tr>`).join('')}
-      <tr><td class="sticky-col"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · H ${tot.H} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr>
+      <tr><td class="sticky-col"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr>
     </tbody></table></div>` : empty(t('noEmployees'))}`;
   $('#mf').onclick = () => { location.hash = '#/reports/monthly?' + qs({ month: $('#mm').value, departmentId: $('#md').value }); };
+}
+
+// ---------- daily attendance tracking ----------
+export async function pageDailyAttendance(m, q) {
+  const date = q.date ?? S.meta.today;
+  const d = await get('/attendance/daily?' + qs({ date }));
+  const stateChip = (r) => r.code ? chip(r.code)
+    : r.state === 'off' ? `<span class="chip st-neutral">${esc(t('dayOff'))}</span>`
+    : `<span class="chip st-err">${esc(t('missingRecord'))}</span>`;
+  const kpi = (label, v, cls = '') => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${num(v)}</div></div>`;
+  m.innerHTML = head(t('dailyAttendance'), `${esc(t('attendance'))} · ${fmtDate(date)}`,
+    `<button class="btn danger" id="send-alerts" ${d.summary.missing ? '' : 'disabled'}>${esc(t('sendMissingAlerts'))}</button>`) +
+    `<form id="daily-f" class="filters">${field(t('date'), `<input type="date" name="date" value="${esc(date)}">`)}<button class="btn primary" type="submit">${esc(t('view'))}</button></form>
+    <div class="grid cards" style="margin-bottom:14px">${kpi(t('activeEmployees'), d.summary.active)}${kpi(t('recordedCount'), d.summary.recorded)}${kpi(t('presentToday'), d.summary.present)}${kpi(t('missingRecords'), d.summary.missing, d.summary.missing ? 'st-absent' : '')}</div>
+    ${d.weeklyOff ? `<div class="notice" style="margin-bottom:12px">${esc(t('weeklyOffNote'))}</div>` : ''}
+    <div class="table-wrap" data-api="/attendance/daily"><table><thead><tr><th>${esc(t('employeeId'))}</th><th>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('presentThisMonth'))}</th></tr></thead><tbody>
+    ${d.rows.map((r) => `<tr><td class="num"><a href="#/employees/${r.employeeId}">${esc(r.employeeNumber)}</a></td><td><a href="#/employees/${r.employeeId}">${esc(r.name)}</a></td><td>${esc(pick(r.departmentEn, r.departmentAr))}</td><td>${stateChip(r)}${r.state === 'recorded' ? '' : ` <span class="muted small">${esc(statusText(r.status))}</span>`}</td><td class="num">${num(r.presentThisMonth)}</td></tr>`).join('') || `<tr><td colspan="5">${esc(t('noData'))}</td></tr>`}
+    </tbody></table></div>
+    <section class="card" style="margin-top:14px"><h2>${esc(t('noLeaveThisYear'))}</h2>${d.noLeaveThisYear.length ? `<div class="row">${d.noLeaveThisYear.map((r) => `<a class="chip st-warn" href="#/employees/${r.employeeId}">${esc(r.name)}</a>`).join('')}</div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+  $('#daily-f').onsubmit = (e) => { e.preventDefault(); location.hash = '#/attendance/daily?' + qs({ date: formValues(e.target).date }); };
+  const btn = $('#send-alerts');
+  if (btn) btn.onclick = async () => {
+    if (!confirm(t('confirmSendAlerts'))) return;
+    try {
+      const r = await post('/attendance/missing-alerts', { date });
+      toast(`${t('alertsSent')}: ${num(r.notified.length)}`);
+      refresh();
+    } catch (err) { fail(err); }
+  };
 }

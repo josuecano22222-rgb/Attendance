@@ -4,7 +4,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS } from '../src/core/schema.js';
 import { migrate } from '../src/core/db.js';
 import { createServer } from '../src/server.js';
-import { holidayService } from '../src/services/people.js';
 
 describe('database migration to the ten codes', () => {
   test('a v1 database upgrades: old status names become codes and new columns appear', () => {
@@ -86,10 +85,8 @@ describe('http api', () => {
       assert.equal(policy.rows[0].annual_allocation_married, 7);
       assert.equal((await req('DELETE', `/api/leave-policies/${policy.id}`)).status, 200);
 
-      const hl = (await req('POST', '/api/holiday-lists', { name: 'HL', fromDate: `${today.slice(0, 4)}-01-01`, toDate: `${today.slice(0, 4)}-12-31`, weeklyOff: [0, 6] })).json;
-      const hol = await req('POST', `/api/holiday-lists/${hl.id}/holidays`, { holidayDate: today, descriptionEn: 'Added via alias field' });
-      assert.equal(hol.status, 200, 'the UI field name holidayDate is accepted');
-      assert.equal(holidayService.holidays(ctx.db, hl.id).length, 1);
+      assert.equal((await req('GET', '/api/holiday-lists')).status, 404, 'holidays are removed from the API');
+      assert.equal('holidayLists' in (await req('GET', '/api/meta')).json, false, 'meta carries no holiday lists');
 
       ctx.db.prepare("INSERT INTO notifications (title, is_read, created_at) VALUES ('Hi', 0, '2027-01-01T00:00:00Z')").run();
       assert.equal((await req('POST', '/api/notifications/read-all', {})).status, 200);

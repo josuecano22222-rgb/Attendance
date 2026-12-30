@@ -36,7 +36,7 @@ One record per employee per day, using these codes (cause shown in the app's sta
 | `TA` | On Assignment | Present on duty away from the office |
 | `TC` | Training Course | Present at training |
 
-`P`, `L`, `TA` and `TC` count as present — for the dashboard and for the rule that leave cannot cover a worked day. Holidays and weekly offs warn before a manual record is saved on them (confirm to override), future dates are blocked unless enabled in Settings, and backdating is limited by Settings.
+`P`, `L`, `TA` and `TC` count as present — for the dashboard and for the rule that leave cannot cover a worked day. Weekly offs warn before a manual record is saved on them (confirm to override), future dates are blocked unless enabled in Settings, and backdating is limited by Settings.
 
 ## Leave
 
@@ -44,7 +44,7 @@ One record per employee per day, using these codes (cause shown in the app's sta
 - Each leave type also has an **audience** that can limit it to one or more **specific employees**, one or more **departments**, and/or a marital status. Leave both lists blank for "everyone" (`Any`). Every set restriction must be met — for example "Operations department + Married" means only married employees in Operations (including its sub-departments) can use it. The rule is enforced consistently: applications are refused with a clear reason, policy allocation skips ineligible rows (reported per row), bulk allocation previews skip ineligible employees, and ineligible types are greyed out in the employee's leave balance. API clients may send either flat fields (`employeeIds`, `departmentIds`, `maritalEligibility`) or a structured object: `eligibility: { employeeIds: [...], departmentIds: [...], maritalEligibility: "Married" }`. Omitting the lists when editing a leave type keeps the current assignment; sending empty lists clears it.
 - A policy row can carry a separate **married allocation**; married employees receive that amount instead of the base amount. Rows the employee is not eligible for are skipped. Neither amount may exceed the leave type maximum.
 - Policies lock their rows after submission (only the name can change); draft policies can be edited or deleted.
-- Approval writes one ledger entry and one `LV` (or `HP` for a half-day) attendance record per counted day, skipping weekly offs and holidays unless the type includes them. Cancelling reverses the ledger entry and restores any record the leave had replaced. Self-approval is blocked when the setting is on.
+- Approval writes one ledger entry and one `LV` (or `HP` for a half-day) attendance record per counted day, skipping weekly offs. Cancelling reverses the ledger entry and restores any record the leave had replaced. Self-approval is blocked when the setting is on.
 
 ## Employees and bulk edit
 
@@ -54,15 +54,19 @@ Every data table supports search, sorting, column visibility, paging, selection,
 
 ## Resetting the database
 
-Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, holidays, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone: export CSV backups first if you need a record. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
+Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone: export CSV backups first if you need a record. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
 
 ## Upgrading an existing database
 
-Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above.
+Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above. Version 4 removes holidays from the application entirely: the holiday tables and the `holiday_list_id` / `include_holidays` columns are dropped (all other data is kept), weekly offs come only from Settings, and leave is counted over working days only.
+
+## Daily attendance tracking and alerts
+
+**Attendance → Daily attendance** shows, for any date, every active employee's daily record — or `Weekly off` / `Missing` when there is none — with counters for active, recorded, present and missing employees, plus each person's present days so far this month. **Send missing-record alerts** notifies every employee who has no record on a working day (once per employee and date; the Attendance Tool also lists unrecorded employees when marking). Each employee profile's Attendance tab carries a **present-days counter** (days present as `P`/`L`/`TA`/`TC`, per-code breakdown, working days and missing days, year to date), and the daily page lists employees who have not recorded any leave day yet this year.
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (52 tests: day math, ledger, policies,
+    npm test     # Node 22 built-in test runner (57 tests: day math, ledger, policies, daily tracking/alerts,
                  # marital rules, leave-type audiences, database reset, the ten codes,
                  # the v1→v2 migration and the HTTP API)
 

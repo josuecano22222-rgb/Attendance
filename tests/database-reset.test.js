@@ -7,7 +7,7 @@ import { peopleService } from '../src/services/people.js';
 import { createServer } from '../src/server.js';
 
 const APP_TABLES = [
-  'settings', 'branches', 'designations', 'holiday_lists', 'holidays', 'departments', 'employees',
+  'settings', 'branches', 'designations', 'departments', 'employees',
   'leave_types', 'leave_policies', 'leave_policy_rows', 'leave_policy_assignments', 'leave_allocations',
   'leave_applications', 'leave_block_list', 'leave_ledger', 'attendance', 'audit_log', 'notifications',
   'email_outbox', 'leave_type_employees', 'leave_type_departments',
@@ -51,7 +51,7 @@ describe('database reset (Settings → Database → Erase all data)', () => {
     assert.equal(settings.employee_series_next, '1');
 
     // Schema untouched: still v3, and id sequences restart at 1.
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
     assert.equal(hasData(db), false);
     const fresh = peopleService.createDepartment(db, { nameEn: 'New Dept', nameAr: 'قسم جديد' });
     assert.equal(fresh.id, 1);
