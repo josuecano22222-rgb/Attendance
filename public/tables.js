@@ -92,7 +92,7 @@ class TableTool {
       <span class="tt-count muted small" aria-live="polite"></span>
       <span class="tt-spacer"></span>
       <details class="tt-cols"><summary class="btn sm icon-only" aria-label="${esc(t('columns'))}" data-tip="${esc(t('columns'))}">${ic('columns')}</summary>
-        <div class="tt-colmenu"><div class="tt-colmenu-list">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label${this.lockedCols.has(i) ? ' class="locked"' : ''}><input type="checkbox" data-col="${i}" ${this.lockedCols.has(i) ? 'checked disabled' : (this.state.hidden.has(i) ? '' : 'checked')}> ${esc(l)}${this.lockedCols.has(i) ? ` ${ic('lock', 'sm')}` : ''}</label>` : '')).join('')}</div>
+        <div class="tt-colmenu"><div class="tt-colmenu-list">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label class="tt-colrow${this.lockedCols.has(i) ? ' locked' : ''}"${this.lockedCols.has(i) ? ` title="${esc(t('columnRequired'))}"` : ''}><input type="checkbox" data-col="${i}" ${this.lockedCols.has(i) ? 'checked disabled' : (this.state.hidden.has(i) ? '' : 'checked')} aria-label="${esc(l)}"><span class="tt-colname" title="${esc(l)}">${esc(l)}</span><span class="tt-collock">${this.lockedCols.has(i) ? ic('lock', 'sm') : ''}</span></label>` : '')).join('')}</div>
           <div class="tt-colmenu-foot"><button type="button" class="btn sm ghost" data-colact="show-all">${esc(t('showAllColumns'))}</button><button type="button" class="btn sm ghost" data-colact="reset">${esc(t('defaultColumns'))}</button></div>
         </div>
       </details>
@@ -161,6 +161,13 @@ class TableTool {
     };
     document.addEventListener('click', closeCols);
     document.addEventListener('keydown', closeCols);
+    // Flip above the button when there is not enough room below it.
+    colsDetails.addEventListener('toggle', () => {
+      if (!colsDetails.open) return;
+      const r = colsDetails.querySelector('summary').getBoundingClientRect();
+      const h = colsDetails.querySelector('.tt-colmenu').getBoundingClientRect().height;
+      colsDetails.classList.toggle('up', r.bottom + h + 12 > window.innerHeight && r.top - h - 12 > 0);
+    });
     bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportTable(this.visibleRows()));
     pager.querySelector('.tt-size').addEventListener('change', (e) => { this.state.size = Number(e.target.value); this.state.page = 0; this.save(); this.render(); });
     pager.querySelector('[data-tt="prev"]').addEventListener('click', () => { this.state.page = Math.max(0, this.state.page - 1); this.render(); });

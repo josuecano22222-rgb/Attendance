@@ -90,3 +90,35 @@ describe('employees experience: enterprise UI wiring', () => {
     }
   });
 });
+
+describe('column-visibility panel: fixed three-column row grid', () => {
+  test('panel geometry follows the token spec', () => {
+    const css = pub('styles.css');
+    for (const s of [
+      'width: 240px',
+      'grid-template-columns: 20px minmax(0, 1fr) 16px',
+      'height: 36px; padding: 0 10px',
+      'width: 16px; height: 16px;',
+      'min-height: 44px',
+      'tt-cols.up',
+    ]) assert.ok(css.includes(s), `styles.css contains ${s}`);
+  });
+
+  test('panel markup uses fixed grid rows with locked identity columns', () => {
+    const tables = pub('tables.js');
+    for (const s of ['tt-colrow', 'tt-colname', 'tt-collock', 'columnRequired', "classList.toggle('up'"]) {
+      assert.ok(tables.includes(s), `tables.js contains ${s}`);
+    }
+  });
+
+  test('employees table keeps the specified column order with ID and Name locked', () => {
+    const page = pub('pages-people.js');
+    const at = page.indexOf('emp-table');
+    const thBlock = page.slice(at, at + 700);
+    const keys = ['employeeId', 'name', 'department', 'designation', 'status', 'maritalStatus', 'joiningDate', 'branch', 'contactInfo'];
+    const idx = keys.map((k) => thBlock.indexOf(`t('${k}')`));
+    assert.ok(idx.every((v) => v >= 0), 'all nine headers present');
+    assert.ok(idx.every((v, i) => i === 0 || idx[i - 1] < v), 'columns in the specified order');
+    assert.equal((thBlock.match(/data-lock/g) || []).length, 2, 'exactly Employee ID and Name are locked');
+  });
+});

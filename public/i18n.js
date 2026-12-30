@@ -36,6 +36,7 @@ export const T = {
   allBranches: ['All locations', 'كل المواقع'],
   allDesignations: ['All designations', 'كل المسميات الوظيفية'],
   allMaritalStatuses: ['All marital statuses', 'كل الحالات الاجتماعية'],
+  columnRequired: ['This column is required', 'هذا العمود مطلوب'],
   organization: ['Organization', 'الهيكل التنظيمي'],
   departments: ['Departments', 'الأقسام'],
   branches: ['Branches', 'الفروع'],
