@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs, ic } from './core.js';
 import { ledgerTable } from './pages-people.js';
 
 // ---------- applications board ----------
@@ -16,7 +16,7 @@ export async function pageLeaveList(m, q) {
       ${a.status === 'Approved' ? `<button class="btn sm" data-act="cancel" data-id="${a.id}">${esc(t('cancelLeave'))}</button>` : ''}
       <a class="btn sm" href="#/leave/ledger?employeeId=${a.employee_id}">${esc(t('viewLedger'))}</a>
     </div></div>`;
-  m.innerHTML = head(t('leaveApplications'), t('leave'), `${exportLink('leave-applications', {})}<a class="btn primary" href="#/leave/new">＋ ${esc(t('newApplication'))}</a>`) +
+  m.innerHTML = head(t('leaveApplications'), t('leave'), `${exportLink('leave-applications', {})}<a class="btn primary icon-btn" href="#/leave/new" aria-label="${esc(t('newApplication'))}" data-tip="${esc(t('newApplication'))}">${ic('file-plus')}</a>`) +
     `<div class="kanban" role="list">${cols.map((c) => {
       const items = apps.filter((a) => a.status === c);
       return `<section class="kcol" role="listitem" aria-label="${esc(statusText(c))}"><h3>${esc(statusText(c))} <span class="chip st-neutral">${items.length}</span></h3>${items.map(card).join('') || `<div class="muted small" style="padding:8px">${esc(t('noData'))}</div>`}</section>`;
@@ -232,7 +232,7 @@ export async function pageBulk(m) {
 export async function pagePolicies(m) {
   const pols = await get('/leave-policies');
   const types = S.meta.leaveTypes;
-  m.innerHTML = head(t('policies'), t('leave'), `<button class="btn primary" id="np">＋ ${esc(t('create'))}</button>`) +
+  m.innerHTML = head(t('policies'), t('leave'), `<button class="btn primary icon-btn" id="np" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
     (pols.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('policyName'))}</th><th>${esc(t('status'))}</th><th>${esc(t('rowsCount'))}</th><th></th></tr></thead><tbody>
     ${pols.map((p) => `<tr><td><strong>${esc(p.name)}</strong></td><td>${p.status === 'Submitted' ? `<span class="chip st-ok">${esc(t('submitted'))}</span>` : `<span class="chip st-warn">${esc(t('draft'))}</span>`}</td><td class="num">${p.row_count}</td><td class="actions">
       ${p.status === 'Draft' ? `<button class="btn sm" data-sub="${p.id}">${esc(t('submit'))}</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-delp="${p.id}">${esc(t('delete'))}</button>` : `<button class="btn sm" data-rename="${p.id}">${esc(t('rename'))}</button>`}
@@ -312,7 +312,7 @@ export async function pageLeaveTypes(m) {
       x.is_lwp && t('isLwp'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf'),
     ].filter(Boolean).join(' · ');
   };
-  m.innerHTML = head(t('leaveTypes'), t('leave'), `<button class="btn primary" id="nt">＋ ${esc(t('create'))}</button>`) +
+  m.innerHTML = head(t('leaveTypes'), t('leave'), `<button class="btn primary icon-btn" id="nt" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
     `<div class="table-wrap" data-api="/leave-types"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('maxPerPeriod'))}</th><th>${esc(t('maxContinuous'))}</th><th>${esc(t('applicableAfter'))}</th><th>${esc(t('leaveTypeAudience'))}</th><th>${esc(t('active'))}</th><th></th></tr></thead><tbody>
     ${types.map((x) => `<tr data-id="${x.id}"><td><span class="swatch" style="background:${esc(x.color)}"></span>${esc(x.name_en)}</td><td dir="rtl">${esc(x.name_ar)}</td><td class="num">${x.max_leaves_per_period || '—'}</td><td class="num">${x.max_continuous_days || '—'}</td><td class="num">${x.applicable_after_days || '—'}</td><td class="small">${esc(flags(x))}</td><td>${x.is_active ? chip('Active') : chip('Inactive')}</td><td class="actions"><button class="btn sm" data-et="${x.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dt="${x.id}">${esc(t('delete'))}</button></td></tr>`).join('')}
     </tbody></table></div>`;

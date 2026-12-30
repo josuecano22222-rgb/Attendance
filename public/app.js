@@ -1,14 +1,15 @@
-import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText } from './core.js';
+import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic } from './core.js';
+import { mountIcons } from './icons.js';
 import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments, pageSimpleMaster } from './pages-people.js';
 import { pageAttendance, pageTool, pageMonthly, pageDailyAttendance } from './pages-attendance.js';
 import { enhanceTables } from './tables.js';
 import { pageLeaveList, pageLeaveNew, pageLedger, pageBulk, pagePolicies, pageLeaveTypes, pageBlock } from './pages-leave.js';
 
 const NAV = [
-  { group: 'attendance', items: [['dashboard', '#/dashboard', '◧'], ['attendance', '#/attendance', '▦'], ['attendanceTool', '#/attendance-tool', '✓'], ['dailyAttendance', '#/attendance/daily', '◷'], ['monthlySheet', '#/reports/monthly', '▤']] },
-  { group: 'leave', items: [['leaveApplications', '#/leave', '✉'], ['newApplication', '#/leave/new', '＋'], ['ledger', '#/leave/ledger', '≡'], ['bulkAllocation', '#/leave/bulk', '⊞'], ['policies', '#/leave/policies', '§'], ['leaveTypes', '#/leave/types', '◔'], ['blockList', '#/leave/block', '⊘']] },
-  { group: 'employees', items: [['employees', '#/employees', '☺'], ['departments', '#/org/departments', '⌂'], ['branches', '#/org/branches', '⚑'], ['designations', '#/org/designations', '★']] },
-  { group: 'settings', items: [['settings', '#/settings', '⚙']] },
+  { group: 'attendance', items: [['dashboard', '#/dashboard', 'dashboard'], ['attendance', '#/attendance', 'clipboard'], ['attendanceTool', '#/attendance-tool', 'calendar-check'], ['dailyAttendance', '#/attendance/daily', 'clock-check'], ['monthlySheet', '#/reports/monthly', 'calendar-grid']] },
+  { group: 'leave', items: [['leaveApplications', '#/leave', 'inbox'], ['newApplication', '#/leave/new', 'file-plus'], ['ledger', '#/leave/ledger', 'book'], ['bulkAllocation', '#/leave/bulk', 'layers'], ['policies', '#/leave/policies', 'shield'], ['leaveTypes', '#/leave/types', 'tag'], ['blockList', '#/leave/block', 'ban']] },
+  { group: 'employees', items: [['employees', '#/employees', 'users'], ['departments', '#/org/departments', 'building'], ['branches', '#/org/branches', 'pin'], ['designations', '#/org/designations', 'briefcase']] },
+  { group: 'settings', items: [['settings', '#/settings', 'sliders']] },
 ];
 const GROUP_LABEL = { attendance: 'attendance', leave: 'leave', employees: 'employees', settings: 'settings' };
 
@@ -22,29 +23,35 @@ function applyLook() {
 
 function renderShell() {
   applyLook();
+  let rail = true; // icon rail by default; the toggle expands to the labelled sidebar
+  try { rail = localStorage.getItem('att.side') !== 'full'; } catch { /* storage unavailable */ }
   $('#app').innerHTML = `
-    <div class="shell" id="shell">
+    <div class="shell${rail ? ' collapsed' : ''}" id="shell">
       <aside class="side" aria-label="Main">
-        <div class="brand"><span class="logo">A</span><span class="txt">${esc(t('appName'))}</span></div>
+        <div class="brand"><img class="brand-ic" src="/icon.png" alt="" width="38" height="38"><span class="txt">${esc(t('appName'))}</span></div>
         <nav class="nav">
           ${NAV.map((g) => `<div class="nav-label">${esc(t(GROUP_LABEL[g.group]))}</div>` +
-            g.items.map(([k, href, ico]) => `<a href="${href}" data-href="${href}"><span class="ico" aria-hidden="true">${ico}</span><span class="nav-text">${esc(t(k))}</span></a>`).join('')).join('')}
+            g.items.map(([k, href, ico]) => `<a href="${href}" data-href="${href}" aria-label="${esc(t(k))}" data-tip="${esc(t(k))}" data-tip-pos="side"><span class="ico" aria-hidden="true">${ic(ico)}</span><span class="nav-text">${esc(t(k))}</span></a>`).join('')).join('')}
         </nav>
       </aside>
       <div class="main">
         <div class="topbar">
-          <button class="btn ghost" id="collapse" aria-label="${esc(t('toggleSidebar'))}">☰</button>
-          <button class="search-btn" id="palette-btn"><span aria-hidden="true">⌕</span><span>${esc(t('search'))}</span></button>
+          <button class="btn ghost icon-btn" id="collapse" aria-label="${esc(t('toggleSidebar'))}" data-tip="${esc(t('toggleSidebar'))}">${ic('panel')}</button>
+          <button class="btn ghost icon-btn" id="palette-btn" aria-label="${esc(t('search'))}" data-tip="${esc(t('search'))} · Ctrl+K">${ic('search')}</button>
           <span class="grow"></span>
-          <button class="btn ghost" id="notif-btn" aria-label="${esc(t('notifications'))}">🔔 <span id="notif-count" class="chip st-err" hidden></span></button>
-          <button class="btn" id="lang-btn">${S.lang === 'ar' ? 'English' : 'العربية'}</button>
-          <button class="btn" id="theme-btn" aria-label="${esc(t('theme'))}">${S.settings.theme === 'dark' ? '☀' : '☾'}</button>
+          <button class="btn ghost icon-btn" id="notif-btn" aria-label="${esc(t('notifications'))}" data-tip="${esc(t('notifications'))}">${ic('bell')}<span id="notif-count" class="chip st-err" hidden></span></button>
+          <button class="btn ghost icon-btn" id="lang-btn" aria-label="${esc(t('language'))}" data-tip="${esc(t('language'))}">${ic('globe')}</button>
+          <button class="btn ghost icon-btn" id="theme-btn" aria-label="${esc(t('theme'))}" data-tip="${esc(t('theme'))}">${ic(S.settings.theme === 'dark' ? 'sun' : 'moon')}</button>
         </div>
         <main id="main" tabindex="-1"></main>
       </div>
     </div>
     <div class="toasts" id="toasts" aria-live="polite"></div>`;
-  $('#collapse').onclick = () => $('#shell').classList.toggle('collapsed');
+  $('#collapse').onclick = () => {
+    const shell = $('#shell');
+    shell.classList.toggle('collapsed');
+    try { localStorage.setItem('att.side', shell.classList.contains('collapsed') ? 'rail' : 'full'); } catch { /* storage unavailable */ }
+  };
   $('#palette-btn').onclick = openPalette;
   $('#lang-btn').onclick = () => saveSettings({ language: S.lang === 'ar' ? 'en' : 'ar' });
   $('#theme-btn').onclick = () => saveSettings({ theme: S.settings.theme === 'dark' ? 'light' : 'dark' });
@@ -243,6 +250,7 @@ async function route() {
 }
 
 async function boot() {
+  mountIcons();
   S.settings = await get('/settings');
   S.lang = S.settings.language === 'ar' ? 'ar' : 'en';
   renderShell();

@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic } from './core.js';
 import { catalogue, attInfo, attBadge, attOptions, attLegend } from './statuses.js';
 
 // Codes a person can set by hand. LV is written only by approved leave.
@@ -10,7 +10,7 @@ const ALL_CODES = () => catalogue().map((s) => s.code);
 export async function pageAttendance(m, q) {
   const f = { from: q.from ?? S.meta.today.slice(0, 8) + '01', to: q.to ?? S.meta.today, status: q.status ?? 'all', departmentId: q.departmentId ?? '' };
   const rows = await get('/attendance?' + qs(f));
-  m.innerHTML = head(t('attendance'), t('dashboard'), `${exportLink('attendance', f)}<a class="btn" href="#/attendance-tool?date=${f.to}">${esc(t('attendanceTool'))}</a><button class="btn primary" id="mark">${esc(t('markAttendance'))}</button>`) +
+  m.innerHTML = head(t('attendance'), t('dashboard'), `${exportLink('attendance', f)}<a class="btn icon-btn" href="#/attendance-tool?date=${f.to}" aria-label="${esc(t('attendanceTool'))}" data-tip="${esc(t('attendanceTool'))}">${ic('square-pen')}</a><button class="btn primary icon-btn" id="mark" aria-label="${esc(t('markAttendance'))}" data-tip="${esc(t('markAttendance'))}">${ic('calendar-check')}</button>`) +
     `<div class="filters">
       ${field(t('from'), `<input type="date" id="af" value="${esc(f.from)}">`)}
       ${field(t('to'), `<input type="date" id="at" value="${esc(f.to)}">`)}
@@ -130,7 +130,7 @@ export async function pageTool(m, q) {
   const section = (g) => `
     <section class="card" style="margin-bottom:14px" aria-labelledby="sec-${g.key}">
       <div class="row" style="justify-content:space-between"><h2 id="sec-${g.key}">${esc(g.title)} <span class="chip ${g.cls}">${g.rows.length}</span></h2>
-      <div class="row"><button class="btn sm" data-all="${g.key}">${esc(t('selectAll'))}</button><button class="btn sm" data-filt="${g.key}">${esc(t('selectFiltered'))}</button></div></div>
+      <div class="row"><button class="btn sm icon-only" data-all="${g.key}" aria-label="${esc(t('selectAll'))}" data-tip="${esc(t('selectAll'))}">${ic('check')}</button><button class="btn sm icon-only" data-filt="${g.key}" aria-label="${esc(t('selectFiltered'))}" data-tip="${esc(t('selectFiltered'))}">${ic('filter')}</button></div></div>
       ${g.rows.length ? `<div class="table-wrap" style="max-height:260px;border:none"><table><tbody>${g.rows.map((r, i) => `<tr><td style="width:36px"><input type="checkbox" data-sec="${g.key}" data-idx="${i}" value="${r.id}" aria-label="${esc(r.name)}"></td><td>${esc(r.name)}</td><td class="num">${esc(r.employee_number)}</td><td class="muted small">${esc(r.department)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small">${esc(t('nothingFound'))}</div>`}
     </section>`;
   m.innerHTML = head(t('attendanceTool'), t('attendance'), exportLink('attendance', { from: data.date, to: data.date })) +
@@ -149,7 +149,7 @@ export async function pageTool(m, q) {
       <span class="muted small" id="tmsg"></span>
     </div>
     <details class="card" style="margin-top:14px"><summary><strong>${esc(t('sectionMarked'))}</strong> <span class="chip st-neutral">${data.marked.length}</span></summary>
-      ${data.marked.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.marked.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${esc(r.employee_number)}</td><td>${attBadge(r.status, { compact: true })}</td><td><a href="#/attendance?from=${data.date}&to=${data.date}">${esc(t('edit'))}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
+      ${data.marked.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.marked.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${esc(r.employee_number)}</td><td>${attBadge(r.status, { compact: true })}</td><td><a class="btn sm icon-only" href="#/attendance?from=${data.date}&to=${data.date}" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
     </details>
     <details class="card" style="margin-top:14px"><summary><strong>${esc(t('sectionSkipped'))}</strong> <span class="chip st-neutral">${data.skipped.length}</span></summary>
       ${data.skipped.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.skipped.map((r) => `<tr><td>${esc(r.name)}</td><td class="muted small">${esc(t('skippedWhy'))}: ${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
@@ -236,7 +236,7 @@ export async function pageDailyAttendance(m, q) {
     : `<span class="chip st-err">${esc(t('missingRecord'))}</span>`;
   const kpi = (label, v, cls = '') => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${num(v)}</div></div>`;
   m.innerHTML = head(t('dailyAttendance'), `${esc(t('attendance'))} · ${fmtDate(date)}`,
-    `<button class="btn danger" id="send-alerts" ${d.summary.missing ? '' : 'disabled'}>${esc(t('sendMissingAlerts'))}</button>`) +
+    `<button class="btn danger icon-btn" id="send-alerts" ${d.summary.missing ? '' : 'disabled'} aria-label="${esc(t('sendMissingAlerts'))}" data-tip="${esc(t('sendMissingAlerts'))}">${ic('send')}</button>`) +
     `<form id="daily-f" class="filters">${field(t('date'), `<input type="date" name="date" value="${esc(date)}">`)}<button class="btn primary" type="submit">${esc(t('view'))}</button></form>
     <div class="grid cards" style="margin-bottom:14px">${kpi(t('activeEmployees'), d.summary.active)}${kpi(t('recordedCount'), d.summary.recorded)}${kpi(t('presentToday'), d.summary.present)}${kpi(t('missingRecords'), d.summary.missing, d.summary.missing ? 'st-absent' : '')}</div>
     ${d.weeklyOff ? `<div class="notice" style="margin-bottom:12px">${esc(t('weeklyOffNote'))}</div>` : ''}

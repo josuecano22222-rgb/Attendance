@@ -1,5 +1,5 @@
 import { catalogue, attInfo } from './statuses.js';
-import { S, $, $$, t, esc, num, fmtDate, pick, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic } from './core.js';
 
 // ---------- dashboard ----------
 export async function pageDashboard(m) {
@@ -46,7 +46,7 @@ export async function pageDashboard(m) {
 export async function pageEmployees(m, q) {
   const f = { q: q.q ?? '', status: q.status ?? 'all', departmentId: q.departmentId ?? '' };
   const data = await get('/employees?' + qs(f));
-  m.innerHTML = head(t('employees'), t('organization'), `${exportLink('employees', f)}<button class="btn primary" id="new-emp">＋ ${esc(t('newEmployee'))}</button>`) +
+  m.innerHTML = head(t('employees'), t('organization'), `${exportLink('employees', f)}<button class="btn primary icon-btn" id="new-emp" aria-label="${esc(t('newEmployee'))}" data-tip="${esc(t('newEmployee'))}">${ic('user-plus')}</button>`) +
     `<div class="filters">
       ${field(t('search'), `<input type="search" id="fq" value="${esc(f.q)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('searchPeople'))}">`)}
       ${field(t('status'), `<select id="fs">${opts([{ v: 'all', l: t('allStatuses') }, ...['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'].map((s) => ({ v: s, l: statusText(s) }))], 'v', (r) => r.l, f.status)}</select>`)}
@@ -55,7 +55,7 @@ export async function pageEmployees(m, q) {
     <div class="muted small" style="margin-bottom:8px">${num(data.total)} ${esc(t('employees').toLowerCase())}</div>
     ${data.rows.length ? `<div class="table-wrap" data-api="/employees"><table><thead><tr><th>${esc(t('employeeId'))}</th><th>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('designation'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th></tr></thead><tbody>
       ${data.rows.map((e) => `<tr data-id="${e.id}"><td class="num"><a href="#/employees/${e.id}">${esc(e.employee_number)}</a></td><td><a href="#/employees/${e.id}">${esc(empName(e))}</a></td><td>${esc(pick(e.department_en ?? '', e.department_ar))}</td><td>${esc(pick(e.designation_en ?? '', e.designation_ar))}</td><td>${chip(e.status)}</td><td>${e.marital_status ? esc(t(e.marital_status === 'Married' ? 'married' : 'single')) : '<span class="muted">—</span>'}</td><td class="num">${fmtDate(e.joining_date)}</td></tr>`).join('')}
-    </tbody></table></div>` : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">＋ ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`)}`;
+    </tbody></table></div>` : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`)}`;
   const go = () => { location.hash = '#/employees?' + qs({ q: $('#fq').value.trim(), status: $('#fs').value, departmentId: $('#fd').value }); };
   $('#fq').addEventListener('change', go);
   $('#fs').addEventListener('change', go);
@@ -212,7 +212,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     activity: p.activity.length ? `<div class="table-wrap"><table><tbody>${p.activity.map((a) => `<tr><td class="num">${esc(String(a.at).replace('T', ' ').slice(0, 19))}</td><td>${esc(a.action)}</td><td class="small muted">${esc(a.detail)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noActivity')),
   };
   m.innerHTML = head(empName(e), `${esc(t('employees'))} · ${esc(e.employee_number)}`,
-    `<button class="btn" id="edit-emp">${esc(t('edit'))}</button><button class="btn danger" id="del-emp">${esc(t('delete'))}</button><button class="btn primary" id="apply-leave">＋ ${esc(t('newApplication'))}</button>`) +
+    `<button class="btn icon-btn" id="edit-emp" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}">${ic('pencil')}</button><button class="btn icon-btn danger" id="del-emp" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}">${ic('trash')}</button><button class="btn primary icon-btn" id="apply-leave" aria-label="${esc(t('newApplication'))}" data-tip="${esc(t('newApplication'))}">${ic('file-plus')}</button>`) +
     `<div class="tabs" role="tablist">${tabs.map((k) => `<button role="tab" aria-selected="${k === current}" data-tab="${k}">${esc(labels[k])}</button>`).join('')}</div>
     <div role="tabpanel">${body[current]}</div>`;
   $$('[data-tab]', m).forEach((b) => { b.onclick = () => { location.hash = `#/employees/${id}/${b.dataset.tab}`; }; });

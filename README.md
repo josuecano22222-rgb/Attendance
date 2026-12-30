@@ -4,6 +4,8 @@ Attendance tracking, leave management and monthly sheets. It runs as a **web app
 
 The **monthly attendance register** export follows the classic attendance-sheet layout: a right-to-left register with `No.`, `Location`, `Name`, `Surname`, one column per day of the month, and ten summary count columns (Attendance, Late, Absence, Full-Day Permission, Half-Day Absence, Half-Day Permission, Leave, Sick, Assignment, Training) with vertical headers — in Excel, PDF or CSV, with your customizable header/footer.
 
+The interface is **icon-first**, built on a custom SVG icon system (53 icons on one 24px stroke style, defined in `public/icons.js`). The sidebar is an icon rail by default — text labels appear as hover/focus tooltips (every icon button also carries an `aria-label`), and the rail toggle expands it into a fully labelled menu; the choice is remembered. Toolbar, table and page actions (add, edit, delete, export, mark attendance, send alerts…) are likewise icon-only with tooltips, while form submissions and decisions (Save, Approve…) keep their text labels for clarity. The app's **primary icon** — a white calendar page with an amber checkmark on a deep-teal tile and a subtle clock arc — ships as the desktop icon (Windows/macOS/Linux via Electron), the web favicon, and the in-app brand mark.
+
 ## Web (run in a browser)
 
     npm start            # http://localhost:4000 (listens on 127.0.0.1 by default)
@@ -68,7 +70,7 @@ Databases are migrated automatically on startup (`PRAGMA user_version`). Version
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (61 tests: day math, ledger, policies, daily tracking/alerts,
+    npm test     # Node 22 built-in test runner (66 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography,
                  # marital rules, leave-type audiences, database reset, the ten codes,
                  # the v1→v2 migration and the HTTP API)
 

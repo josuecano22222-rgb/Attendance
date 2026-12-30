@@ -2,7 +2,7 @@
 // row and bulk selection, CSV export, and view / edit / delete actions.
 // A table opts in by sitting in a .table-wrap. Tables with a checkbox of their own are left alone.
 // Wrappers may declare data-api="/employees" (enables delete and bulk edit) and rows data-id="12".
-import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog } from './core.js';
+import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic } from './core.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'];
@@ -70,9 +70,9 @@ class TableTool {
       const td = document.createElement('td');
       td.className = 'tt-c tt-act';
       const id = rowIdOf(tr);
-      td.innerHTML = `<button type="button" class="btn sm" data-tt="view" aria-label="${esc(t('view'))}">${esc(t('view'))}</button>` +
-        (this.hasEdit(tr) ? ` <button type="button" class="btn sm" data-tt="edit">${esc(t('edit'))}</button>` : '') +
-        (this.api && id !== null ? ` <button type="button" class="btn sm danger" data-tt="delete">${esc(t('delete'))}</button>` : '');
+      td.innerHTML = `<button type="button" class="btn sm icon-only" data-tt="view" aria-label="${esc(t('view'))}" data-tip="${esc(t('view'))}" data-tip-pos="top">${ic('eye')}</button>` +
+        (this.hasEdit(tr) ? ` <button type="button" class="btn sm icon-only" data-tt="edit" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</button>` : '') +
+        (this.api && id !== null ? ` <button type="button" class="btn sm icon-only danger" data-tt="delete" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}" data-tip-pos="top">${ic('trash')}</button>` : '');
       tr.appendChild(td);
     });
     // sortable headers
@@ -89,26 +89,26 @@ class TableTool {
       <input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">
       <span class="tt-count muted small" aria-live="polite"></span>
       <span class="tt-spacer"></span>
-      <details class="tt-cols"><summary class="btn sm">${esc(t('columns'))}</summary>
+      <details class="tt-cols"><summary class="btn sm icon-only" aria-label="${esc(t('columns'))}" data-tip="${esc(t('columns'))}">${ic('columns')}</summary>
         <div class="tt-colmenu">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label><input type="checkbox" data-col="${i}" ${this.state.hidden.has(i) ? '' : 'checked'}> ${esc(l)}</label>` : '')).join('')}</div>
       </details>
-      <button type="button" class="btn sm" data-tt="export">⇩ ${esc(t('export'))}</button>`;
+      <button type="button" class="btn sm icon-only" data-tt="export" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}">${ic('download')}</button>`;
     const sel = document.createElement('div');
     sel.className = 'tt-sel';
     sel.hidden = true;
     sel.setAttribute('role', 'region');
     sel.setAttribute('aria-label', t('selected'));
     sel.innerHTML = `<strong class="tt-selcount"></strong>
-      <button type="button" class="btn sm" data-tt="clear">${esc(t('clearSelection'))}</button>
-      <button type="button" class="btn sm" data-tt="export-sel">⇩ ${esc(t('exportSelected'))}</button>
-      ${this.api && BULK[this.api] ? `<button type="button" class="btn sm primary" data-tt="bulk">${esc(t('bulkEdit'))}</button>` : ''}
-      ${this.api ? `<button type="button" class="btn sm danger" data-tt="bulk-del">${esc(t('delete'))}</button>` : ''}`;
+      <button type="button" class="btn sm icon-only" data-tt="clear" aria-label="${esc(t('clearSelection'))}" data-tip="${esc(t('clearSelection'))}">${ic('x')}</button>
+      <button type="button" class="btn sm icon-only" data-tt="export-sel" aria-label="${esc(t('exportSelected'))}" data-tip="${esc(t('exportSelected'))}">${ic('download')}</button>
+      ${this.api && BULK[this.api] ? `<button type="button" class="btn sm icon-only primary" data-tt="bulk" aria-label="${esc(t('bulkEdit'))}" data-tip="${esc(t('bulkEdit'))}">${ic('sliders')}</button>` : ''}
+      ${this.api ? `<button type="button" class="btn sm icon-only danger" data-tt="bulk-del" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}">${ic('trash')}</button>` : ''}`;
     const pager = document.createElement('div');
     pager.className = 'tt-pager';
     pager.innerHTML = `<label class="small muted">${esc(t('rowsPerPage'))} <select class="tt-size">${PAGE_SIZES.map((n) => `<option value="${n}" ${n === this.state.size ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <span class="tt-spacer"></span><span class="tt-range small muted"></span>
-      <button type="button" class="btn sm" data-tt="prev">‹ ${esc(t('previous'))}</button>
-      <button type="button" class="btn sm" data-tt="next">${esc(t('next'))} ›</button>`;
+      <button type="button" class="btn sm icon-only" data-tt="prev" aria-label="${esc(t('previous'))}" data-tip="${esc(t('previous'))}">${ic(S.lang === 'ar' ? 'chev-r' : 'chev-l')}</button>
+      <button type="button" class="btn sm icon-only" data-tt="next" aria-label="${esc(t('next'))}" data-tip="${esc(t('next'))}">${ic(S.lang === 'ar' ? 'chev-l' : 'chev-r')}</button>`;
     this.wrap.before(bar, sel);
     this.wrap.after(pager);
     this.bar = bar; this.sel = sel; this.pager = pager;
@@ -117,7 +117,7 @@ class TableTool {
   }
 
   hasEdit(tr) {
-    return !!tr.querySelector('[data-edit]') || [...tr.querySelectorAll('button')].some((b) => b.textContent.trim() === t('edit')) || !!tr.querySelector('a[href^="#/employees/"]');
+    return !!tr.querySelector('[data-edit]') || [...tr.querySelectorAll('button')].some((b) => b.dataset.tt === 'edit' || b.textContent.trim() === t('edit')) || !!tr.querySelector('a[href^="#/employees/"]');
   }
 
   visibleRows() {
@@ -253,7 +253,7 @@ class TableTool {
     const id = this.idOf(tr);
     if (what === 'view') return this.view(tr);
     if (what === 'edit') {
-      const b = tr.querySelector('[data-edit]') ?? [...tr.querySelectorAll('button')].find((x) => x.textContent.trim() === t('edit'));
+      const b = tr.querySelector('[data-edit]') ?? [...tr.querySelectorAll('button')].find((x) => !x.closest('.tt-act') && (x.dataset.tt === 'edit' || x.textContent.trim() === t('edit')));
       if (b) return b.click();
       const a = tr.querySelector('a[href^="#/employees/"]');
       if (a) location.hash = a.getAttribute('href');

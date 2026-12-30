@@ -1,5 +1,8 @@
 import { T } from './i18n.js';
 import { isAttCode, attLabel, attBadge } from './statuses.js';
+import { ic } from './icons.js';
+
+export { ic };
 
 // ---------- shared state and helpers used by every page ----------
 export const S = { settings: {}, meta: null, lang: 'en' };
@@ -65,7 +68,7 @@ export function modal(title, html, { wide = false, onMount, footer = '' } = {}) 
   const ov = document.createElement('div');
   ov.className = 'overlay';
   ov.innerHTML = `<div class="dialog ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="mt">
-    <header><h2 id="mt">${esc(title)}</h2><button class="btn ghost sm" data-close aria-label="${esc(t('close'))}">✕</button></header>
+    <header><h2 id="mt">${esc(title)}</h2><button class="btn ghost icon-btn-sm" data-close aria-label="${esc(t('close'))}" data-tip="${esc(t('close'))}">${ic('x')}</button></header>
     <div class="body">${html}</div>${footer ? `<footer>${footer}</footer>` : ''}</div>`;
   document.body.append(ov);
   const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
@@ -98,7 +101,7 @@ const EXPORT_TITLES = () => ({ employees: t('employees'), attendance: t('attenda
 export const exportLink = (path, params = {}, title2 = '') => {
   const id = ++exportSeq;
   exportRegistry.set(id, { path, params, title2: title2 || EXPORT_TITLES()[path] || '' });
-  return `<button type="button" class="btn sm" data-export-id="${id}">⇩ ${esc(t('export'))}</button>`;
+  return `<button type="button" class="btn sm icon-only" data-export-id="${id}" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}" data-tip-pos="bottom">${ic('download')}</button>`;
 };
 export function downloadExport(path, params, o) {
   const q = new URLSearchParams();
