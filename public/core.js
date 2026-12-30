@@ -64,14 +64,18 @@ export function fail(e) {
   toast(e.message, 'err');
 }
 
-export function modal(title, html, { wide = false, onMount, footer = '' } = {}) {
+export function modal(title, html, { wide = false, onMount, footer = '', confirmDiscard = null } = {}) {
   const ov = document.createElement('div');
   ov.className = 'overlay';
   ov.innerHTML = `<div class="dialog ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="mt">
     <header><h2 id="mt">${esc(title)}</h2><button class="btn ghost icon-btn-sm" data-close aria-label="${esc(t('close'))}" data-tip="${esc(t('close'))}">${ic('x')}</button></header>
     <div class="body">${html}</div>${footer ? `<footer>${footer}</footer>` : ''}</div>`;
   document.body.append(ov);
-  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+  const close = (force = false) => {
+    if (!force && confirmDiscard && !confirmDiscard()) return;
+    ov.remove();
+    document.removeEventListener('keydown', onKey);
+  };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
@@ -153,7 +157,7 @@ if (typeof document !== 'undefined') {
     if (rec) exportDialog({ pathKey: rec.path, title2: rec.title2, onExport: (o) => downloadExport(rec.path, rec.params, o) });
   });
 }
-export const head = (title, crumb, actions = '') => `<div class="crumbs">${esc(crumb)}</div><div class="row" style="justify-content:space-between;margin-bottom:14px"><h1 style="margin:0">${esc(title)}</h1><div class="row">${actions}</div></div>`;
+export const head = (title, crumb, actions = '', desc = '') => `<div class="crumbs">${esc(crumb)}</div><div class="row" style="justify-content:space-between;margin-bottom:14px"><h1 style="margin:0">${esc(title)}</h1><div class="row">${actions}</div></div>${desc ? `<p class="page-desc">${esc(desc)}</p>` : ''}`;
 export const parseHash = () => {
   const h = location.hash.replace(/^#/, '') || '/dashboard';
   const [path, query = ''] = h.split('?');

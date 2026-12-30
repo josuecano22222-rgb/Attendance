@@ -31,6 +31,8 @@ class TableTool {
     this.body = table.tBodies[0];
     this.headRow = table.tHead.rows[0];
     this.labels = [...this.headRow.cells].map((th) => cellText(th));
+    // Columns the page marks data-lock (identity/selection essentials) can never be hidden.
+    this.lockedCols = new Set([...this.headRow.cells].map((th, i) => (th.hasAttribute('data-lock') ? i : -1)).filter((i) => i >= 0));
     this.rows = [...this.body.rows].filter((tr) => tr.cells.length > 0);
     // Tables without a real id still get selection and export; they never reach the API (no data-api).
     if (!this.api) this.rows.forEach((tr, i) => { if (rowIdOf(tr) === null) tr.dataset.id = `row-${i}`; });
@@ -86,11 +88,13 @@ class TableTool {
     const bar = document.createElement('div');
     bar.className = 'tt-bar';
     bar.innerHTML = `
-      <input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">
+      ${this.wrap.hasAttribute('data-tt-nosearch') ? '' : `<input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">`}
       <span class="tt-count muted small" aria-live="polite"></span>
       <span class="tt-spacer"></span>
       <details class="tt-cols"><summary class="btn sm icon-only" aria-label="${esc(t('columns'))}" data-tip="${esc(t('columns'))}">${ic('columns')}</summary>
-        <div class="tt-colmenu">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label><input type="checkbox" data-col="${i}" ${this.state.hidden.has(i) ? '' : 'checked'}> ${esc(l)}</label>` : '')).join('')}</div>
+        <div class="tt-colmenu"><div class="tt-colmenu-list">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label${this.lockedCols.has(i) ? ' class="locked"' : ''}><input type="checkbox" data-col="${i}" ${this.lockedCols.has(i) ? 'checked disabled' : (this.state.hidden.has(i) ? '' : 'checked')}> ${esc(l)}${this.lockedCols.has(i) ? ` ${ic('lock', 'sm')}` : ''}</label>` : '')).join('')}</div>
+          <div class="tt-colmenu-foot"><button type="button" class="btn sm ghost" data-colact="show-all">${esc(t('showAllColumns'))}</button><button type="button" class="btn sm ghost" data-colact="reset">${esc(t('defaultColumns'))}</button></div>
+        </div>
       </details>
       <button type="button" class="btn sm icon-only" data-tt="export" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}">${ic('download')}</button>`;
     const sel = document.createElement('div');
@@ -131,12 +135,32 @@ class TableTool {
 
   wire() {
     const { wrap, bar, sel, pager, headRow, body } = this;
-    bar.querySelector('.tt-q').addEventListener('input', (e) => { this.state.q = e.target.value; this.state.page = 0; this.render(); });
+    bar.querySelector('.tt-q')?.addEventListener('input', (e) => { this.state.q = e.target.value; this.state.page = 0; this.render(); });
     bar.querySelectorAll('.tt-colmenu input[data-col]').forEach((cb) => cb.addEventListener('change', () => {
       const i = Number(cb.dataset.col);
       cb.checked ? this.state.hidden.delete(i) : this.state.hidden.add(i);
       this.save(); this.render();
     }));
+    // column menu: show-all / reset-to-default, plus outside-click and Escape dismissal
+    const colsDetails = bar.querySelector('.tt-cols');
+    const syncColChecks = () => bar.querySelectorAll('.tt-colmenu input[data-col]').forEach((cb) => { const i = Number(cb.dataset.col); cb.checked = this.lockedCols.has(i) || !this.state.hidden.has(i); });
+    bar.querySelector('[data-colact="show-all"]')?.addEventListener('click', () => { this.state.hidden.clear(); this.save(); syncColChecks(); this.render(); });
+    bar.querySelector('[data-colact="reset"]')?.addEventListener('click', () => {
+      this.state.hidden.clear(); this.state.size = 25; this.state.page = 0; this.state.q = ''; this.state.sort = null;
+      this.save(); syncColChecks();
+      const si = pager.querySelector('.tt-size'); if (si) si.value = '25';
+      const q = bar.querySelector('.tt-q'); if (q) q.value = '';
+      this.render();
+    });
+    const closeCols = (e) => {
+      if (!colsDetails.isConnected) { document.removeEventListener('click', closeCols); document.removeEventListener('keydown', closeCols); return; }
+      if (!colsDetails.open) return;
+      if (e.type === 'keydown' && e.key !== 'Escape') return;
+      if (e.type === 'click' && colsDetails.contains(e.target)) return;
+      colsDetails.open = false;
+    };
+    document.addEventListener('click', closeCols);
+    document.addEventListener('keydown', closeCols);
     bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportTable(this.visibleRows()));
     pager.querySelector('.tt-size').addEventListener('change', (e) => { this.state.size = Number(e.target.value); this.state.page = 0; this.save(); this.render(); });
     pager.querySelector('[data-tt="prev"]').addEventListener('click', () => { this.state.page = Math.max(0, this.state.page - 1); this.render(); });

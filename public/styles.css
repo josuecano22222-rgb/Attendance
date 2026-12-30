@@ -1,15 +1,15 @@
 :root {
   --accent: #2563eb;
-  --bg: #f6f7fb;
+  --bg: #f7f8fa;
   --surface: #ffffff;
-  --surface-2: #f1f3f8;
-  --ink: #111827;
-  --muted: #5b6474;
-  --border: #e3e6ee;
+  --surface-2: #f3f6fa;
+  --ink: #172033;
+  --muted: #667085;
+  --border: #e5e7eb;
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 14px rgba(16,24,40,.06);
   --radius: 14px;
   --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
-  --present: #15803d; --absent: #b91c1c; --leave: #1d4ed8; --half: #b45309; --wfh: #7e22ce; --neutral: #4b5563;
+  --present: #16a36a; --absent: #dc3545; --leave: #2563eb; --half: #d99016; --wfh: #7e22ce; --neutral: #667085;
   --pad: 16px; --row: 40px;
   font-family: Inter, "Segoe UI", "Noto Sans Arabic", "Segoe UI Arabic", Tahoma, system-ui, sans-serif;
   color: var(--ink);
@@ -272,4 +272,68 @@ table.tt-view td, table.tt-view th { padding: 7px 8px; border-bottom: 1px solid 
   .shell .brand { justify-content: center; padding-inline: 0; }
   .shell .nav a { justify-content: center; padding: 11px 0; margin: 1px 2px; border-radius: 12px; }
   .shell .nav-label { font-size: 0; line-height: 0; border-top: 1px solid var(--border); margin: 12px 18px 8px; padding: 0; }
+}
+
+/* ---------- enterprise employee experience ---------- */
+.page-desc { margin: -8px 0 14px; color: var(--muted); font-size: 13px; max-width: 640px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* summary metrics strip */
+.metrics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); padding: 0; margin-bottom: 14px; overflow: hidden; }
+.metric { background: var(--surface); padding: 14px 16px; min-width: 0; }
+.metric .m-ic { display: flex; color: var(--muted); margin-bottom: 6px; }
+.metric .m-val { font-size: 21px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.metric .m-lab { font-size: 12px; color: var(--muted); margin-top: 2px; }
+/* filter toolbar + active-filter chips */
+.emp-tools { padding: 14px; margin-bottom: 12px; }
+.fchips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.fchip { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 6px; padding-inline-start: 10px; font-size: 12px; color: var(--muted); }
+.fchip strong { color: var(--ink); font-weight: 600; }
+.fchip button { background: none; border: none; cursor: pointer; display: grid; place-items: center; color: var(--muted); padding: 2px; border-radius: 50%; }
+.fchip button:hover { color: var(--ink); background: var(--border); }
+/* form fieldsets */
+.fset { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 14px 12px 12px; margin: 0; min-width: 0; }
+.fset legend { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 0 6px; }
+/* initial avatars + identity cell (table anchor) */
+.avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; flex: none; letter-spacing: .02em; }
+.avatar.av-64 { width: 64px; height: 64px; font-size: 22px; }
+.emp-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.emp-id-text { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.emp-name { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.emp-name:hover { color: var(--accent); text-decoration: none; }
+.emp-mail { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+/* profile header */
+.prof-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.prof-id { min-width: 0; }
+.prof-title { font-size: 14px; font-weight: 500; }
+.prof-chips { margin-top: 6px; gap: 6px; }
+/* column-configuration panel */
+.tt-colmenu { display: flex; flex-direction: column; max-height: 384px; overflow: hidden; }
+.tt-colmenu-list { overflow-y: auto; min-height: 0; }
+.tt-colmenu label.locked { color: var(--muted); cursor: not-allowed; }
+.tt-colmenu label .ic { margin-inline-start: auto; color: var(--muted); }
+.tt-colmenu-foot { display: flex; gap: 6px; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 8px; flex: none; }
+/* skeleton loading */
+.skl { background: var(--surface-2); border-radius: 8px; animation: sklpulse 1.4s ease-in-out infinite; }
+@keyframes sklpulse { 50% { opacity: .55; } }
+.skl-title { height: 26px; width: 210px; margin-bottom: 14px; }
+.skl-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; gap: 12px; }
+.skl-line { height: 16px; }
+.w40 { width: 40%; } .w60 { width: 60%; }
+/* responsive metrics */
+@media (max-width: 1000px) { .metrics { grid-template-columns: repeat(3, 1fr); } }
+/* employees table becomes cards on small screens */
+@media (max-width: 720px) {
+  .metrics { grid-template-columns: repeat(2, 1fr); }
+  .emp-table thead { display: none; }
+  .emp-table tbody tr { display: block; position: relative; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .emp-table tbody tr[hidden] { display: none; }
+  .emp-table tbody tr:last-child { border-bottom: none; }
+  .emp-table td { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: none; padding: 4px 0; }
+  .emp-table td[hidden] { display: none; }
+  .emp-table td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: start; }
+  .emp-table td.emp-main { justify-content: flex-start; padding-inline-end: 40px; }
+  .emp-table td.emp-main::before, .emp-table td.tt-select::before, .emp-table td.tt-act::before { display: none; }
+  .emp-table td.tt-select { position: absolute; top: 14px; inset-inline-end: 14px; padding: 0; }
+  .emp-table td.tt-act { justify-content: flex-end; padding-top: 8px; }
+  .prof-head { gap: 12px; }
 }

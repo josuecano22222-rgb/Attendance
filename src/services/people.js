@@ -82,7 +82,7 @@ function employeeToRaw(e) {
 
 const LIST_SQL = `
   SELECT e.id, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
-         e.marital_status, e.status, e.joining_date, e.relieving_date, e.email, e.phone, e.device_id,
+         e.marital_status, e.status, e.joining_date, e.relieving_date, e.email, e.phone, e.device_id, e.created_at,
          e.department_id, e.branch_id, e.designation_id, e.reports_to_id, e.leave_approver_id,
          d.name_en AS department_en, d.name_ar AS department_ar,
          b.name_en AS branch_en, g.name_en AS designation_en,
@@ -104,11 +104,23 @@ export const peopleService = {
       where.push('e.status = ?');
       args.push(f.status);
     }
-    for (const [key, col] of [['departmentId', 'department_id'], ['branchId', 'branch_id'], ['designationId', 'designation_id']]) {
+    for (const [key, col] of [['departmentId', 'department_id'], ['branchId', 'branch_id'], ['designationId', 'designation_id'], ['reportsToId', 'reports_to_id']]) {
       if (f[key]) {
         where.push(`e.${col} = ?`);
         args.push(Number(f[key]));
       }
+    }
+    if (f.maritalStatus) {
+      where.push('e.marital_status = ?');
+      args.push(f.maritalStatus);
+    }
+    if (f.joiningFrom) {
+      where.push('e.joining_date >= ?');
+      args.push(f.joiningFrom);
+    }
+    if (f.joiningTo) {
+      where.push('e.joining_date <= ?');
+      args.push(f.joiningTo);
     }
     const limit = Math.min(Number(f.limit) || 500, 5000);
     const offset = Number(f.offset) || 0;

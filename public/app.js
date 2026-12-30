@@ -236,7 +236,7 @@ async function route() {
   $$('.nav a').forEach((a) => a.removeAttribute('aria-current'));
   const current = $$('.nav a').find((a) => a.dataset.href === href) ?? $$('.nav a').find((a) => a.dataset.href === '#/' + parts[0]);
   current?.setAttribute('aria-current', 'page');
-  main.innerHTML = `<div class="muted">${S.lang === 'ar' ? 'جارٍ التحميل…' : 'Loading…'}</div>`;
+  main.innerHTML = `<div role="status"><span class="vh">${S.lang === 'ar' ? 'جارٍ التحميل…' : 'Loading…'}</span><div class="skl skl-title" aria-hidden="true"></div><div class="skl-card" aria-hidden="true"><div class="skl skl-line w40"></div><div class="skl skl-line"></div><div class="skl skl-line"></div><div class="skl skl-line w60"></div></div></div>`;
   try {
     S.meta = await get('/meta');
     const handler = resolve(parts);
