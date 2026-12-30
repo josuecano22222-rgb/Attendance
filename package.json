@@ -71,5 +71,9 @@
   "author": {
     "name": "Attendance and Absence Team",
     "email": "support@example.com"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "pdfkit": "^0.21.0"
   }
 }

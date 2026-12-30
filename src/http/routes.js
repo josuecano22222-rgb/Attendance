@@ -3,7 +3,8 @@ import { getAllSettings, setSetting, resetDatabase } from '../services/common.js
 import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
-import { monthlySheet, dashboard, toCsv } from '../services/reports.js';
+import { monthlySheet, dashboard } from '../services/reports.js';
+import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
 import { STATUSES } from '../core/statuses.js';
 
@@ -170,13 +171,31 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/audit/:entity/:id', (c) => db.prepare('SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 200').all(c.params.entity, c.params.id));
 
   // ---- CSV exports (respect the same filters as the list views) ----
-  add('GET', '/api/export/monthly', (c) => {
+  add('GET', '/api/export/monthly', async (c) => {
     const sheet = monthlySheet(db, clock, c.query);
-    const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Name', value: (r) => r.name }];
-    sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
-    return { csv: true, filename: `monthly-${sheet.month}.csv`, body: toCsv(cols, sheet.rows) };
+    const format = normalizeFormat(c.query.format);
+    const opts = exportOptions(c.query);
+    const today = clock.today();
+    if (format === 'csv') {
+      const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Name', value: (r) => r.name }];
+      sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
+      return {
+        csv: true, filename: `monthly-${sheet.month}.csv`,
+        body: buildCsv({ columns: cols.map((x) => ({ label: x.label })), rows: sheet.rows.map((r) => cols.map((x) => x.value(r))), opts, today }),
+      };
+    }
+    const branchNames = new Map(db.prepare('SELECT id, name_en FROM branches').all().map((b) => [b.id, b.name_en]));
+    const empInfo = new Map(db.prepare('SELECT id, first_name, middle_name, last_name, family_name, branch_id FROM employees').all().map((e) => [e.id, {
+      name: `${e.first_name} ${e.middle_name}`.trim(),
+      surname: `${e.last_name} ${e.family_name}`.trim(),
+      location: e.branch_id ? (branchNames.get(e.branch_id) ?? '') : '',
+    }]));
+    const built = await buildExport(format, {
+      ...monthlyTable(sheet, empInfo), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
+    });
+    return { file: true, filename: `monthly-${sheet.month}.${built.ext}`, contentType: built.contentType, body: built.body };
   });
-  add('GET', '/api/export/:resource', (c) => {
+  add('GET', '/api/export/:resource', async (c) => {
     const { resource } = c.params;
     const f = c.query;
     const cols = {
@@ -204,12 +223,42 @@ export function buildRoutes({ db, clock }) {
       ],
     };
     if (!cols[resource]) throw notFound('Unknown export');
+    const format = normalizeFormat(f.format);
+    const opts = exportOptions(f);
+    const today = clock.today();
     let rows;
     if (resource === 'employees') rows = peopleService.list(db, { ...f, limit: 5000 }).rows;
     else if (resource === 'attendance') rows = att.listAttendance(db, f);
     else if (resource === 'leave-applications') rows = leave.listApplications(db, f);
     else rows = leave.ledgerRows(db, f);
-    return { csv: true, filename: `${resource}-${clock.today()}.csv`, body: toCsv(cols[resource], rows) };
+    const table = {
+      columns: cols[resource].map((x) => ({ label: x.label })),
+      rows: rows.map((r) => cols[resource].map((x) => (typeof x.value === 'function' ? x.value(r) : (r[x.value] ?? '')))),
+      opts, today, title: resource,
+    };
+    if (format === 'csv') return { csv: true, filename: `${resource}-${today}.csv`, body: buildCsv(table) };
+    const built = await buildExport(format, table);
+    return { file: true, filename: `${resource}-${today}.${built.ext}`, contentType: built.contentType, body: built.body };
+  });
+  // Generic one-off tables: the on-screen table export posts its visible/selected rows here.
+  add('POST', '/api/export/table', async (c) => {
+    const b = c.body ?? {};
+    const format = normalizeFormat(b.format);
+    const columnsRaw = Array.isArray(b.columns) ? b.columns : [];
+    const rowsRaw = Array.isArray(b.rows) ? b.rows : [];
+    if (!columnsRaw.length || columnsRaw.length > 100) throw bad('A table with between 1 and 100 columns is required');
+    if (rowsRaw.length > 10000) throw bad('Too many rows to export');
+    const scalar = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : String(v ?? '').slice(0, 1000));
+    const table = {
+      columns: columnsRaw.map((label) => ({ label: String(label ?? '').slice(0, 200) })),
+      rows: rowsRaw.map((r) => columnsRaw.map((_, i) => scalar(Array.isArray(r) ? r[i] : ''))),
+      opts: exportOptions(b),
+      today: clock.today(),
+      title: String(b.line2 || 'Table').slice(0, 80),
+    };
+    if (format === 'csv') return { csv: true, filename: `table-${table.today}.csv`, body: buildCsv(table) };
+    const built = await buildExport(format, table);
+    return { file: true, filename: `table-${table.today}.${built.ext}`, contentType: built.contentType, body: built.body };
   });
   return routes;
 }

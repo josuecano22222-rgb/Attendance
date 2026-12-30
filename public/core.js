@@ -91,7 +91,65 @@ export const opts = (rows, val, label, selected, blank) =>
   rows.map((r) => `<option value="${esc(r[val])}" ${String(r[val]) === String(selected ?? '') ? 'selected' : ''}>${esc(label(r))}</option>`).join('');
 export const field = (label, inner, req = false) => `<label class="field"><span class="${req ? 'req' : ''}">${esc(label)}</span>${inner}</label>`;
 export const empty = (title, hint = '', cta = '') => `<div class="empty"><div style="font-size:15px;font-weight:600;color:var(--ink)">${esc(title)}</div>${hint ? `<div>${esc(hint)}</div>` : ''}${cta}</div>`;
-export const exportLink = (path, params) => `<a class="btn sm" href="/api/export/${path}?${qs(params)}" download>⇩ ${esc(t('export'))}</a>`;
+// ---------- exports: CSV / Excel / PDF with customizable header & footer ----------
+const exportRegistry = new Map();
+let exportSeq = 0;
+const EXPORT_TITLES = () => ({ employees: t('employees'), attendance: t('attendance'), 'leave-applications': t('leaveApplications'), ledger: t('ledger'), monthly: t('monthlySheet') });
+export const exportLink = (path, params = {}, title2 = '') => {
+  const id = ++exportSeq;
+  exportRegistry.set(id, { path, params, title2: title2 || EXPORT_TITLES()[path] || '' });
+  return `<button type="button" class="btn sm" data-export-id="${id}">⇩ ${esc(t('export'))}</button>`;
+};
+export function downloadExport(path, params, o) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params ?? {})) if (v !== '' && v != null) q.set(k, String(v));
+  q.set('format', o.format);
+  q.set('line1', o.line1); q.set('line2', o.line2); q.set('footer', o.footer);
+  q.set('showDate', o.showDate ? '1' : '0'); q.set('pageNumbers', o.pageNumbers ? '1' : '0');
+  const a = document.createElement('a');
+  a.href = `/api/export/${path}?${q.toString()}`;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+export function exportDialog({ pathKey = 'generic', title2 = '', onExport }) {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('att.exportDefaults') || '{}'); } catch { /* defaults only */ }
+  const line2Init = saved.line2ByPath?.[pathKey] ?? title2;
+  modal(t('export'), `<form id="exp-f" class="form-grid">
+    ${field(t('exportFormat'), `<select name="format">${opts([{ v: 'xlsx', l: t('fmtExcel') }, { v: 'pdf', l: t('fmtPdf') }, { v: 'csv', l: t('fmtCsv') }], 'v', (r) => r.l, saved.format ?? 'xlsx')}</select>`)}
+    ${field(t('exportHeader1'), `<input name="line1" value="${esc(saved.line1 ?? S.settings.company_name ?? '')}">`)}
+    ${field(t('exportHeader2'), `<input name="line2" value="${esc(line2Init)}">`)}
+    ${field(t('exportFooter'), `<input name="footer" value="${esc(saved.footer ?? '')}">`)}
+    <label class="check"><input type="checkbox" name="showDate" ${saved.showDate === false ? '' : 'checked'}> ${esc(t('exportShowDate'))}</label>
+    <label class="check"><input type="checkbox" name="pageNumbers" ${saved.pageNumbers === false ? '' : 'checked'}> ${esc(t('exportPageNumbers'))}</label>
+    <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('export'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`, {
+    wide: true,
+    onMount: (ov, close) => {
+      $('#exp-f', ov).onsubmit = async (e) => {
+        e.preventDefault();
+        const v = formValues(e.target);
+        const o = { format: v.format || 'xlsx', line1: v.line1 ?? '', line2: v.line2 ?? '', footer: v.footer ?? '', showDate: !!v.showDate, pageNumbers: !!v.pageNumbers };
+        try {
+          localStorage.setItem('att.exportDefaults', JSON.stringify({
+            format: o.format, line1: o.line1, footer: o.footer, showDate: o.showDate, pageNumbers: o.pageNumbers,
+            line2ByPath: { ...(saved.line2ByPath ?? {}), [pathKey]: o.line2 },
+          }));
+        } catch { /* storage unavailable */ }
+        try { await onExport(o); close(); } catch (err) { fail(err); }
+      };
+    },
+  });
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-export-id]');
+    if (!b) return;
+    const rec = exportRegistry.get(Number(b.dataset.exportId));
+    if (rec) exportDialog({ pathKey: rec.path, title2: rec.title2, onExport: (o) => downloadExport(rec.path, rec.params, o) });
+  });
+}
 export const head = (title, crumb, actions = '') => `<div class="crumbs">${esc(crumb)}</div><div class="row" style="justify-content:space-between;margin-bottom:14px"><h1 style="margin:0">${esc(title)}</h1><div class="row">${actions}</div></div>`;
 export const parseHash = () => {
   const h = location.hash.replace(/^#/, '') || '/dashboard';

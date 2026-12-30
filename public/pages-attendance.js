@@ -210,7 +210,7 @@ export async function pageMonthly(m, q) {
   // Each cell takes its colour from the status catalogue; WO and '-' keep neutral styles, future days stay blank.
   const cellStyle = (c) => { if (!c) return ''; const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
   const tot = sheet.totals;
-  m.innerHTML = head(t('monthlySheet'), t('reports'), `<a class="btn sm" href="/api/export/monthly?${qs(f)}" download>⇩ ${esc(t('export'))}</a>`) +
+  m.innerHTML = head(t('monthlySheet'), t('reports'), `${exportLink('monthly', f, `${t('monthlySheet')} — ${f.month}`)}`) +
     `<div class="filters">
       ${field(t('monthLbl'), `<input type="month" id="mm" value="${esc(f.month)}">`)}
       ${field(t('department'), `<select id="md">${opts(S.meta.departments, 'id', deptName, f.departmentId, t('allDepartments'))}</select>`)}

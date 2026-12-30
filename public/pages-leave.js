@@ -150,7 +150,7 @@ export async function pageLeaveNew(m, q) {
 export async function pageLedger(m, q) {
   const f = { employeeId: q.employeeId ?? '', leaveTypeId: q.leaveTypeId ?? '' };
   const rows = await get('/leave-ledger?' + qs(f));
-  m.innerHTML = head(t('ledger'), t('leave'), `<a class="btn sm" href="/api/export/ledger?${qs(f)}" download>⇩ ${esc(t('export'))}</a>`) +
+  m.innerHTML = head(t('ledger'), t('leave'), `${exportLink('ledger', f)}`) +
     `<div class="filters">
       ${field(t('filterEmployee'), `<select id="lfe">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, f.employeeId, t('allEmployees'))}</select>`)}
       ${field(t('leaveTypeLbl'), `<select id="lfl">${opts(S.meta.leaveTypes, 'id', (r) => pick(r.name_en, r.name_ar), f.leaveTypeId, t('allTypes'))}</select>`)}

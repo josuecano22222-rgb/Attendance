@@ -2,7 +2,7 @@
 // row and bulk selection, CSV export, and view / edit / delete actions.
 // A table opts in by sitting in a .table-wrap. Tables with a checkbox of their own are left alone.
 // Wrappers may declare data-api="/employees" (enables delete and bulk edit) and rows data-id="12".
-import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues } from './core.js';
+import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog } from './core.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'];
@@ -137,7 +137,7 @@ class TableTool {
       cb.checked ? this.state.hidden.delete(i) : this.state.hidden.add(i);
       this.save(); this.render();
     }));
-    bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportCsv(this.visibleRows()));
+    bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportTable(this.visibleRows()));
     pager.querySelector('.tt-size').addEventListener('change', (e) => { this.state.size = Number(e.target.value); this.state.page = 0; this.save(); this.render(); });
     pager.querySelector('[data-tt="prev"]').addEventListener('click', () => { this.state.page = Math.max(0, this.state.page - 1); this.render(); });
     pager.querySelector('[data-tt="next"]').addEventListener('click', () => { this.state.page += 1; this.render(); });
@@ -177,7 +177,7 @@ class TableTool {
     });
     // selection bar
     sel.querySelector('[data-tt="clear"]').addEventListener('click', () => { this.state.selected.clear(); this.render(); });
-    sel.querySelector('[data-tt="export-sel"]').addEventListener('click', () => this.exportCsv(this.selectedRows()));
+    sel.querySelector('[data-tt="export-sel"]').addEventListener('click', () => this.exportTable(this.selectedRows()));
     sel.querySelector('[data-tt="bulk-del"]')?.addEventListener('click', () => this.bulkDelete());
     sel.querySelector('[data-tt="bulk"]')?.addEventListener('click', () => this.bulkEdit());
   }
@@ -332,19 +332,50 @@ class TableTool {
     });
   }
 
-  exportCsv(list) {
+  exportTable(list) {
     if (!list.length) return toast(t('noRowsSelected'), 'err');
     const cols = [...this.headRow.cells].map((c, i) => ({ c, i })).filter(({ c, i }) => !c.classList.contains('tt-c') && !this.state.hidden.has(i - this.offset));
-    const esc2 = (v) => { const s = String(v ?? '').replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
-    const lines = [cols.map(({ c }) => esc2(cellText(c))).join(',')];
-    list.forEach((tr) => lines.push(cols.map(({ i }) => esc2(cellText(tr.cells[i]))).join(',')));
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${(location.hash.split('/')[1] || 'table').split('?')[0]}-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    const labels = cols.map(({ c }) => cellText(c));
+    const rows = list.map((tr) => cols.map(({ i }) => cellText(tr.cells[i])));
+    const base = (location.hash.split('/')[1] || 'table').split('?')[0];
+    const stamp = new Date().toISOString().slice(0, 10);
+    const saveBlob = (blob, name) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    };
+    exportDialog({
+      pathKey: 'table',
+      title2: t(base) !== base ? t(base) : base,
+      onExport: async (o) => {
+        if (o.format === 'csv') {
+          const esc2 = (v) => { const s = String(v ?? '').replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
+          const lines = [];
+          if (o.line1) lines.push(esc2(o.line1));
+          const l2 = [o.line2, o.showDate ? stamp : ''].filter(Boolean).join(' · ');
+          if (l2) lines.push(esc2(l2));
+          if (lines.length) lines.push('');
+          lines.push(labels.map(esc2).join(','));
+          rows.forEach((r) => lines.push(r.map(esc2).join(',')));
+          if (o.footer) { lines.push(''); lines.push(esc2(o.footer)); }
+          saveBlob(new Blob([String.fromCharCode(0xFEFF) + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), `${base}-${stamp}.csv`);
+          return;
+        }
+        const res = await fetch('/api/export/table', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...o, columns: labels, rows }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error?.message || t('export'));
+        }
+        saveBlob(await res.blob(), `${base}-${stamp}.${o.format === 'xlsx' ? 'xlsx' : 'pdf'}`);
+      },
+    });
   }
 }
 

@@ -2,6 +2,8 @@
 
 Attendance tracking, leave management and monthly sheets. It runs as a **web app** (Node 22+) and as a **desktop app** (Electron), in English and Arabic (RTL). Data is stored locally in SQLite. Nothing is sent over the network.
 
+The **monthly attendance register** export follows the classic attendance-sheet layout: a right-to-left register with `No.`, `Location`, `Name`, `Surname`, one column per day of the month, and ten summary count columns (Attendance, Late, Absence, Full-Day Permission, Half-Day Absence, Half-Day Permission, Leave, Sick, Assignment, Training) with vertical headers — in Excel, PDF or CSV, with your customizable header/footer.
+
 ## Web (run in a browser)
 
     npm start            # http://localhost:4000 (listens on 127.0.0.1 by default)
@@ -50,7 +52,7 @@ One record per employee per day, using these codes (cause shown in the app's sta
 
 Employees carry `Single` / `Married` marital status (blank allowed). Selecting rows in the employees table offers **bulk edit**: change status, marital status or department for many employees at once — only the chosen field changes, each record is saved on its own, and failures are reported per employee.
 
-Every data table supports search, sorting, column visibility, paging, selection, and CSV export of the visible or selected rows.
+Every data table supports search, sorting, column visibility, paging, selection, and export of the visible or selected rows to **Excel (.xlsx)**, **PDF**, or **CSV**. Every export opens a dialog where you fully customize the document header and footer: a title line, a subtitle line, an optional footer note, the current date, and page numbers (PDF/Excel). Your choices are remembered for the next export. PDFs are print-ready (styled header row, zebra rows, borders, footers with page numbers), and Excel files carry a merged title band, filters, frozen panes and print settings.
 
 ## Resetting the database
 
@@ -66,7 +68,7 @@ Databases are migrated automatically on startup (`PRAGMA user_version`). Version
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (57 tests: day math, ledger, policies, daily tracking/alerts,
+    npm test     # Node 22 built-in test runner (61 tests: day math, ledger, policies, daily tracking/alerts,
                  # marital rules, leave-type audiences, database reset, the ten codes,
                  # the v1→v2 migration and the HTTP API)
 

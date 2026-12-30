@@ -21,8 +21,12 @@ export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT,
       if (url.pathname.startsWith('/api/')) {
         const body = await readBody(req);
         const query = Object.fromEntries(url.searchParams.entries());
-        const result = dispatch(routes, req.method, url.pathname, query, body);
+        const result = await dispatch(routes, req.method, url.pathname, query, body);
         if (result === undefined) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } });
+        if (result && result.file) {
+          res.writeHead(200, { 'Content-Type': result.contentType, 'Content-Disposition': `attachment; filename="${result.filename}"` });
+          return res.end(result.body);
+        }
         if (result && result.csv) {
           res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${result.filename}"` });
           return res.end(result.body);
