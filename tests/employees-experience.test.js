@@ -39,6 +39,28 @@ describe('employees experience: combined filters', () => {
   });
 });
 
+describe('shape system: one geometry everywhere', () => {
+  test('design tokens standardize radius, control height and padding', () => {
+    const css = pub('styles.css');
+    for (const s of ['--radius: 8px', '--radius-sm: 6px', '--radius-lg: 10px', '--row: 36px', '--pad: 12px']) {
+      assert.ok(css.includes(s), `token ${s} present`);
+    }
+    assert.ok(!css.includes('--radius: 14px'), 'oversized panel radius removed');
+    assert.ok(!css.includes('border-radius: 18px'), 'oversized dialog radius removed');
+    assert.ok(css.includes('border-radius: var(--radius-sm)'), 'controls use the small-radius token');
+    assert.ok(css.includes('height: var(--row)'), 'controls share the standard height token');
+  });
+});
+
+describe('leave type form: create path cannot regress to a silent dead button', () => {
+  test('form normalizes the null passed by the create action', () => {
+    const leave = pub('pages-leave.js');
+    assert.ok(leave.includes('x = x ?? {}'), 'form() guards against null (defaults only cover undefined)');
+    assert.ok(leave.includes('form(x ?? {})'), 'create action passes a safe value into the form');
+    assert.ok(leave.includes('x?.employee_ids'), 'scope reader is null-safe');
+  });
+});
+
 describe('employees experience: enterprise UI wiring', () => {
   test('page has metrics, filter chips, identity cells and a locked-column table', () => {
     const page = pub('pages-people.js');

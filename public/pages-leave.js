@@ -297,8 +297,8 @@ function assignModal(policyId) {
 export async function pageLeaveTypes(m) {
   const types = await get('/leave-types');
   const scopeOf = (x) => ({
-    employeeIds: (x.employee_ids ?? x.eligibility?.employeeIds ?? []).map(Number),
-    departmentIds: (x.department_ids ?? x.eligibility?.departmentIds ?? []).map(Number),
+    employeeIds: (x?.employee_ids ?? x?.eligibility?.employeeIds ?? []).map(Number),
+    departmentIds: (x?.department_ids ?? x?.eligibility?.departmentIds ?? []).map(Number),
   });
   const shortNames = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '));
   const flags = (x) => {
@@ -322,6 +322,7 @@ export async function pageLeaveTypes(m) {
       <span class="scope-picker">${rows.length ? rows.map((r) => `<label class="check" data-scope="${esc(name)}" data-search="${esc(norm(searchFn(r)))}"><input type="checkbox" name="${esc(name)}" value="${esc(r.id)}" ${selected.has(Number(r.id)) ? 'checked' : ''}> ${esc(labelFn(r))}</label>`).join('') : `<span class="muted small">${esc(t('noData'))}</span>`}</span>
     </label>`;
   const form = (x = {}) => {
+    x = x ?? {}; // "create" passes null; default parameters only apply to undefined
     const curScope = scopeOf(x);
     const empLabel = (e) => `${e.first_name} ${e.last_name} · ${e.employee_number}`;
     empLabel.__label = t('assignedEmployees');
@@ -349,7 +350,7 @@ export async function pageLeaveTypes(m) {
     </fieldset>
     <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
   };
-  const open = (x) => modal(x ? x.name_en : t('create'), form(x), {
+  const open = (x) => modal(x ? x.name_en : t('create'), form(x ?? {}), {
     wide: true,
     onMount: (ov, close) => {
       $$('.scope-q', ov).forEach((inp) => {
