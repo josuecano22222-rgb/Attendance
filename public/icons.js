@@ -56,6 +56,7 @@ const PATHS = {
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   'square-pen': '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/>',
   filter: '<path d="M22 3H2l8 9.46V19l4 2v-8.54Z"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   minus: '<path d="M5 12h14"/>',
 };
 
@@ -66,6 +67,7 @@ export const ic = (name, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"
 let tipEl = null;
 let tipTarget = null;
 let tipTimer = null;
+let tipSuppressUntil = 0;
 
 function hideTip(instant = false) {
   clearTimeout(tipTimer);
@@ -77,6 +79,7 @@ function hideTip(instant = false) {
 }
 
 function showTip(el) {
+  if (Date.now() < tipSuppressUntil) return; // just clicked: stay hidden (D38)
   if (el === tipTarget) return;
   hideTip(true);
   const label = el.getAttribute('data-tip');
@@ -105,6 +108,9 @@ function showTip(el) {
     x = r.left + r.width / 2 - tw / 2;
     y = r.bottom + gap;
   }
+  // Flip to the other side instead of covering neighbouring headings/labels (D38).
+  if (pos === 'bottom' && y + th > window.innerHeight - 6) y = r.top - th - gap;
+  else if (pos === 'top' && y < 6) y = r.bottom + gap;
   x = Math.max(6, Math.min(x, window.innerWidth - tw - 6));
   y = Math.max(6, Math.min(y, window.innerHeight - th - 6));
   tipEl.style.left = `${x}px`;
@@ -140,5 +146,5 @@ export function mountIcons() {
   document.addEventListener('focusin', (e) => { const el = tipFor(e); if (el) showTip(el); });
   document.addEventListener('focusout', (e) => { if (tipFor(e)) hideTip(); });
   document.addEventListener('scroll', () => hideTip(true), true);
-  document.addEventListener('mousedown', (e) => { if (tipFor(e)) hideTip(true); }, true);
+  document.addEventListener('mousedown', (e) => { if (tipFor(e)) { tipSuppressUntil = Date.now() + 700; hideTip(true); } }, true);
 }

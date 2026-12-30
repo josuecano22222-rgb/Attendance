@@ -6,11 +6,12 @@ import * as att from '../services/attendance.js';
 import { monthlySheet, dashboard } from '../services/reports.js';
 import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
+import { createBackupBuffer, restoreBackup } from '../services/backup.js';
 import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
   companyName: 'company_name', timezone: 'timezone', weeklyOff: 'weekly_off', language: 'language', theme: 'theme', accent: 'accent',
-  density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed',
+  density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed', attendanceTrackingStart: 'attendance_tracking_start',
   leaveProhibitSelfApproval: 'leave_prohibit_self_approval', leaveBackdatedDays: 'leave_backdated_days',
   leaveApproverRequired: 'leave_approver_required', employeeSeriesPrefix: 'employee_series_prefix',
 };
@@ -47,6 +48,8 @@ export function buildRoutes({ db, clock }) {
           throw bad('Density must be comfortable or compact');
         } else if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(String(v))) {
           throw bad('Accent must be a hex colour like #2563eb');
+        } else if (key === 'attendance_tracking_start' && String(v ?? '') !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
+          throw bad('Tracking start must be a date (YYYY-MM-DD) or blank');
         } else if (['attendance_backdated_days'].includes(key) && (String(v) !== '' && !(Number(v) >= 0))) {
           throw bad('Enter a number of days or leave blank');
         } else if (key === 'leave_backdated_days' && String(v) !== '' && !(Number(v) >= 0)) {
@@ -67,7 +70,7 @@ export function buildRoutes({ db, clock }) {
     leaveTypes: leave.leaveTypeService.list(db),
     policies: leave.policyService.list(db),
     statuses: STATUSES,
-    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, full_name_ar, marital_status, department_id, status FROM employees ORDER BY first_name, last_name`).all(),
+    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, full_name_ar, marital_status, department_id, status, leave_approver_id FROM employees ORDER BY first_name, last_name`).all(),
     today: clock.today(),
     hasData: hasData(db),
   }));
@@ -79,6 +82,21 @@ export function buildRoutes({ db, clock }) {
 
   // Erases every record in the database. Guarded server-side: the request body
   // must carry { confirmation: 'DELETE' } (the settings UI asks the user to type it).
+  // Restorable backup (VACUUM INTO) and validated restore (audit D43).
+  add('GET', '/api/settings/backup', () => ({
+    file: true,
+    filename: `attendance-backup-${clock.today()}.sqlite`,
+    contentType: 'application/vnd.sqlite3',
+    body: createBackupBuffer(db),
+  }));
+  add('POST', '/api/settings/restore', ({ body }) => {
+    const b64 = String(body?.dataBase64 ?? '');
+    if (!b64 || b64.length > 34_000_000 || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw bad('Choose a valid backup file');
+    const result = restoreBackup(db, Buffer.from(b64.replace(/\s/g, ''), 'base64'), body?.confirmation);
+    console.warn(`[settings] Database restored from backup: ${result.restoredTables} tables`);
+    return result;
+  });
+
   add('POST', '/api/settings/reset-database', ({ body }) => {
     const result = resetDatabase(db, body?.confirmation);
     console.warn(`[settings] Database erased from Settings: ${result.tables} tables cleared`);
@@ -121,8 +139,10 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
   add('POST', '/api/attendance', (c) => att.markAttendance(db, clock, c.body));
   add('POST', '/api/attendance/bulk', (c) => att.markBulk(db, clock, c.body));
+  add('POST', '/api/attendance/range-preview', (c) => att.previewAttendanceRange(db, clock, c.body));
+  add('POST', '/api/attendance/range', (c) => att.markAttendanceRange(db, clock, c.body));
   add('PUT', '/api/attendance/:id', (c) => att.updateAttendance(db, clock, c.params.id, c.body));
-  add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id));
+  add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id, clock));
   add('GET', '/api/attendance-tool', (c) => att.attendanceTool(db, clock, c.query));
   add('GET', '/api/attendance/daily', (c) => att.dailyStatus(db, clock, c.query.date));
   add('POST', '/api/attendance/missing-alerts', (c) => att.sendMissingAlerts(db, clock, c.body?.date));

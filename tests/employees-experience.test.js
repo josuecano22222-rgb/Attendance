@@ -85,7 +85,7 @@ describe('employees experience: enterprise UI wiring', () => {
 
   test('stylesheet carries the enterprise tokens, metrics and mobile cards', () => {
     const css = pub('styles.css');
-    for (const s of ['#172033', '#667085', '#f7f8fa', '.metrics', '.fchip', '.avatar', '.emp-table td::before', '.skl-card', '.prof-head']) {
+    for (const s of ['#172033', '#5b6679', '#f7f8fa', '.metrics', '.fchip', '.avatar', '.emp-table td::before', '.skl-card', '.prof-head']) {
       assert.ok(css.includes(s), `styles.css contains ${s}`);
     }
   });
@@ -140,9 +140,11 @@ describe('full name is derived, not entered', () => {
     assert.equal(peopleService.get(db, a.id).full_name_ar, 'Sara Ali Nasser');
   });
 
-  test('the form no longer renders a manual full-name input', () => {
+  test('D14: the form offers an RTL Arabic-name override, prefilled; profile keeps the derived fallback', () => {
     const page = pub('pages-people.js');
-    assert.ok(!page.includes('name="fullNameAr"'), 'no manual full-name input in the form');
+    assert.ok(page.includes('name="fullNameAr" dir="rtl"'), 'RTL Arabic full-name field present');
+    assert.ok(page.includes('e.full_name_ar ?? '), 'field prefilled with the stored Arabic name');
+    assert.ok(page.includes("delete body.fullNameAr"), 'empty field omits the value so the derived name applies');
     assert.ok(page.includes('e.full_name_ar || e.full_name'), 'profile falls back to the derived name');
   });
 });

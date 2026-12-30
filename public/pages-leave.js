@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs, ic } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs, ic, confirmAction, crumbLink, cappedNotice } from './core.js';
 import { ledgerTable } from './pages-people.js';
 
 // ---------- applications board ----------
@@ -16,8 +16,8 @@ export async function pageLeaveList(m, q) {
       ${a.status === 'Approved' ? `<button class="btn sm" data-act="cancel" data-id="${a.id}">${esc(t('cancelLeave'))}</button>` : ''}
       <a class="btn sm" href="#/leave/ledger?employeeId=${a.employee_id}">${esc(t('viewLedger'))}</a>
     </div></div>`;
-  m.innerHTML = head(t('leaveApplications'), t('leave'), `${exportLink('leave-applications', {})}<a class="btn primary icon-btn" href="#/leave/new" aria-label="${esc(t('newApplication'))}" data-tip="${esc(t('newApplication'))}">${ic('file-plus')}</a>`) +
-    `<div class="kanban" role="list">${cols.map((c) => {
+  m.innerHTML = head(t('leaveApplications'), crumbLink(t('leave'), '#/leave'), `${exportLink('leave-applications', {})}<a class="btn primary icon-btn" href="#/leave/new" aria-label="${esc(t('newApplication'))}" data-tip="${esc(t('newApplication'))}">${ic('file-plus')}</a>`) +
+    `${apps.length === 1000 ? cappedNotice(1000) : ''}<div class="kanban" role="list">${cols.map((c) => {
       const items = apps.filter((a) => a.status === c);
       return `<section class="kcol" role="listitem" aria-label="${esc(statusText(c))}"><h3>${esc(statusText(c))} <span class="chip st-neutral">${items.length}</span></h3>${items.map(card).join('') || `<div class="muted small" style="padding:8px">${esc(t('noData'))}</div>`}</section>`;
     }).join('')}</div>`;
@@ -27,17 +27,20 @@ export async function pageLeaveList(m, q) {
 
 async function decide(act, id, a) {
   if (act === 'cancel') {
-    if (!confirm(t('cancelLeave') + '?')) return;
+    if (!(await confirmAction(`${t('cancelLeave')}: ${a.employee_name} · ${pick(a.type_en, a.type_ar)} (${fmtDate(a.from_date)} → ${fmtDate(a.to_date)})? ${t('cannotUndo')}`))) return;
     try { const r = await post(`/leave-applications/${id}/cancel`, {}); toast(`${t('cancelLeave')} ✓ · ${t('attendance')}: ${r.attendanceChanged ?? 0}`); refresh(); } catch (e) { fail(e); }
     return;
   }
-  const people = S.meta.employees.filter((e) => e.id !== a.employee_id);
+  const empRow = S.meta.employees.find((x) => x.id === a.employee_id);
+  const assignedId = a.approver_id ?? empRow?.leave_approver_id ?? '';
+  const people = S.meta.employees.filter((e) => e.id !== a.employee_id && (!assignedId || e.id === assignedId));
   const html = `<form id="dec" class="grid" style="gap:12px">
     <div>${esc(a.employee_name)} · ${esc(pick(a.type_en, a.type_ar))} · ${fmtDate(a.from_date)} → ${fmtDate(a.to_date)} (${num(a.total_days)})</div>
-    ${field(t('approver'), `<select name="approverId" required>${opts(people, 'id', (r) => `${r.first_name} ${r.last_name}`, a.approver_id, t('noApprover'))}</select>`, true)}
+    ${field(t('approver'), `<select name="approverId" required>${opts(people, 'id', (r) => `${r.first_name} ${r.last_name}`, assignedId, t('noApprover'))}</select>`, true)}
+    ${assignedId ? `<div class="small muted">${esc(t('assignedApproverOnly'))}</div>` : ''}
     ${field(act === 'reject' ? t('reasonToReject') : t('note'), `<textarea name="note" ${act === 'reject' ? 'required' : ''}></textarea>`, act === 'reject')}
-    <div class="row" style="justify-content:flex-end"><button class="btn ${act === 'reject' ? 'danger' : 'primary'}" type="submit">${esc(t(act))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
-  modal(`${t(act)}: #${id}`, html, {
+    <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn ${act === 'reject' ? 'danger' : 'primary'}" type="submit">${esc(t(act))}</button></div></form>`;
+  modal(`${t(act)}: ${a.employee_name} — ${pick(a.type_en, a.type_ar)}`, html, {
     onMount: (ov, close) => {
       $('#dec', ov).onsubmit = async (e) => {
         e.preventDefault();
@@ -57,12 +60,12 @@ async function decide(act, id, a) {
 // ---------- new application with live validation ----------
 export async function pageLeaveNew(m, q) {
   const preset = q.employeeId ? Number(q.employeeId) : '';
-  m.innerHTML = head(t('newApplication'), t('leave'), `<a class="btn" href="#/leave">${esc(t('leaveApplications'))}</a>`) +
+  m.innerHTML = head(t('newApplication'), crumbLink(t('leave'), '#/leave'), `<a class="btn" href="#/leave">${esc(t('leaveApplications'))}</a>`) +
     `<div class="grid cols-2">
       <form class="card grid" id="lf" style="gap:12px" aria-label="${esc(t('newApplication'))}">
         ${field(t('employee'), `<select name="employeeId" id="le" required>${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name} · ${r.employee_number}`, preset, t('employee'))}</select>`, true)}
+        ${field(t('leaveTypeLbl'), `<select name="leaveTypeId" id="lt" required><option value="">${esc(t('selectLeaveType'))}</option></select>`, true)}
         <div id="alloc"><div class="muted">${esc(t('pickEmployee'))}</div></div>
-        <input type="hidden" name="leaveTypeId" id="lt">
         <div class="form-grid">
           ${field(t('from'), `<input type="date" name="fromDate" id="lfrom" required value="${S.meta.today}">`, true)}
           ${field(t('to'), `<input type="date" name="toDate" id="lto" required value="${S.meta.today}">`, true)}
@@ -71,7 +74,8 @@ export async function pageLeaveNew(m, q) {
         </div>
         ${field(t('reason'), `<textarea name="reason" maxlength="500"></textarea>`)}
         ${field(t('approver'), `<select name="approverId" id="lap">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, '', t('noApprover'))}</select>`)}
-        <div class="row" style="justify-content:flex-end"><button class="btn primary" type="submit" id="lsub" disabled>${esc(t('submit'))}</button></div>
+        <div id="aplock" class="small muted" hidden>${esc(t('assignedApproverOnly'))}</div>
+        <div class="row" style="justify-content:flex-end;align-items:center"><span id="lwhy" class="small muted" role="status"></span><button class="btn primary" type="submit" id="lsub" disabled>${esc(t('submit'))}</button></div>
       </form>
       <aside class="card" id="lsum" aria-live="polite"><h2>${esc(t('summaryCard'))}</h2><div class="muted">${esc(t('pickEmployee'))}</div></aside>
     </div>`;
@@ -79,23 +83,20 @@ export async function pageLeaveNew(m, q) {
   const loadAlloc = async () => {
     const id = $('#le').value;
     selectedType = null;
-    $('#lt').value = '';
+    const lt = $('#lt');
+    lt.innerHTML = `<option value="">${esc(t('selectLeaveType'))}</option>`;
+    // D03: only the employee's assigned approver may be chosen.
+    const empRow = S.meta.employees.find((x) => String(x.id) === String(id));
+    const assignedApproverId = empRow?.leave_approver_id ?? '';
+    const approverPool = assignedApproverId ? S.meta.employees.filter((x) => x.id === assignedApproverId) : S.meta.employees;
+    $('#lap').innerHTML = opts(approverPool, 'id', (r) => `${r.first_name} ${r.last_name}`, assignedApproverId || '', t('noApprover'));
+    $('#aplock').hidden = !assignedApproverId;
     if (!id) { $('#alloc').innerHTML = `<div class="muted">${esc(t('pickEmployee'))}</div>`; return refresh2(); }
     const balances = await get(`/employees/${id}/leave-summary`);
-    $('#alloc').innerHTML = `<div class="table-wrap" style="border:none"><table aria-label="${esc(t('allocated'))}"><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>
-      ${balances.map((b) => `<tr data-type="${b.leaveTypeId}" class="${b.selectable ? '' : 'dim'}" style="${b.selectable ? 'cursor:pointer' : ''}" ${b.selectable ? 'tabindex="0"' : ''} title="${esc(b.eligibilityError ?? b.maritalError ?? '')}"><td><span class="swatch" style="background:${esc(b.color)}"></span>${esc(pick(b.nameEn, b.nameAr))}</td><td class="num">${num(b.total)}</td><td class="num">${num(b.used)}</td><td class="num">${num(b.expired)}</td><td class="num">${num(b.pending)}</td><td class="num" style="font-weight:700;color:${b.available > 0 || b.isLwp ? 'var(--present)' : 'var(--absent)'}">${num(b.available)}</td></tr>`).join('')}
-    </tbody></table></div><div class="small muted">${esc(t('allocated'))}</div>${balances.some((b) => b.eligible === false) ? `<div class="small muted" style="margin-top:6px">${esc(t('maritalRestrictedNote'))}</div>` : ''}`;
-    $$('#alloc tr[data-type]').forEach((tr) => {
-      const pickType = () => {
-        if (tr.classList.contains('dim')) return;
-        selectedType = Number(tr.dataset.type);
-        $('#lt').value = String(selectedType);
-        $$('#alloc tr[data-type]').forEach((x) => x.classList.toggle('sel', x === tr));
-        refresh2();
-      };
-      tr.onclick = pickType;
-      tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickType(); } };
-    });
+    lt.innerHTML = `<option value="">${esc(t('selectLeaveType'))}</option>` + balances.map((b) => `<option value="${b.leaveTypeId}" ${b.selectable ? '' : 'disabled'}>${esc(pick(b.nameEn, b.nameAr))} — ${num(b.available)} ${esc(t('available'))}${b.selectable ? '' : ` (${esc(b.eligibilityError ?? b.maritalError ?? t('notEligible'))})`}</option>`).join('');
+    $('#alloc').innerHTML = `<div class="table-wrap" style="border:none"><table aria-label="${esc(t('leaveBalances'))}"><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>
+      ${balances.map((b) => `<tr data-type="${b.leaveTypeId}" class="${b.selectable ? '' : 'dim'}" title="${esc(b.eligibilityError ?? b.maritalError ?? '')}"><td><span class="swatch" style="background:${esc(b.color)}"></span>${esc(pick(b.nameEn, b.nameAr))}</td><td class="num">${num(b.total)}</td><td class="num">${num(b.used)}</td><td class="num">${num(b.expired)}</td><td class="num">${num(b.pending)}</td><td class="num" style="font-weight:700;color:${b.available > 0 || b.isLwp ? 'var(--present)' : 'var(--absent)'}">${num(b.available)}</td></tr>`).join('')}
+    </tbody></table></div><div class="small muted">${esc(t('leaveBalances'))}</div>${balances.some((b) => b.eligible === false) ? `<div class="small muted" style="margin-top:6px">${esc(t('maritalRestrictedNote'))}</div>` : ''}`;
     refresh2();
   };
   let timer = null;
@@ -108,6 +109,7 @@ export async function pageLeaveNew(m, q) {
     if (!v.employeeId || !v.leaveTypeId) {
       sum.innerHTML = `<h2>${esc(t('summaryCard'))}</h2><div class="muted">${esc(t('pickType'))}</div>`;
       $('#lsub').disabled = true;
+      $('#lwhy').textContent = !v.employeeId ? t('pickEmployee') : t('selectLeaveType');
       return;
     }
     const body = { ...v, employeeId: Number(v.employeeId), leaveTypeId: Number(v.leaveTypeId), halfDayDate: v.halfDay ? v.halfDayDate : null, approverId: v.approverId ? Number(v.approverId) : null };
@@ -130,6 +132,7 @@ export async function pageLeaveNew(m, q) {
       ${r.warnings.length ? `<div class="notice warn" style="margin-top:12px"><strong>${esc(t('warnings'))}</strong><ul style="margin:6px 0 0;padding-inline-start:18px">${r.warnings.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
     if (!$('#lap').value && r.approverId) $('#lap').value = String(r.approverId);
     $('#lsub').disabled = r.errors.length > 0;
+    $('#lwhy').textContent = r.errors.length ? r.errors[0] : '';
   };
   $('#le').addEventListener('change', loadAlloc);
   ['lfrom', 'lto', 'lhd', 'lhalf', 'lap'].forEach((id) => document.getElementById(id).addEventListener('change', refresh2));
@@ -150,13 +153,14 @@ export async function pageLeaveNew(m, q) {
 export async function pageLedger(m, q) {
   const f = { employeeId: q.employeeId ?? '', leaveTypeId: q.leaveTypeId ?? '' };
   const rows = await get('/leave-ledger?' + qs(f));
-  m.innerHTML = head(t('ledger'), t('leave'), `${exportLink('ledger', f)}`) +
+  m.innerHTML = head(t('ledger'), crumbLink(t('leave'), '#/leave'), `${exportLink('ledger', f)}`) +
     `<div class="filters">
       ${field(t('filterEmployee'), `<select id="lfe">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, f.employeeId, t('allEmployees'))}</select>`)}
       ${field(t('leaveTypeLbl'), `<select id="lfl">${opts(S.meta.leaveTypes, 'id', (r) => pick(r.name_en, r.name_ar), f.leaveTypeId, t('allTypes'))}</select>`)}
       <button class="btn" id="lfb">${esc(t('filter'))}</button>
     </div>
-    <p class="muted small">${esc(t('balance'))} = Σ ledger</p>${ledgerTable(rows)}`;
+    <p class="muted small">${esc(t('ledgerHint'))}</p>${ledgerTable(rows)}`;
+  $('.table-wrap', m)?.setAttribute('data-tt-noexport', '');
   $('#lfb').onclick = () => { location.hash = '#/leave/ledger?' + qs({ employeeId: $('#lfe').value, leaveTypeId: $('#lfl').value }); };
 }
 
@@ -165,7 +169,7 @@ export async function pageBulk(m) {
   const types = S.meta.leaveTypes;
   const pols = S.meta.policies.filter((p) => p.status === 'Submitted');
   const yr = S.meta.today.slice(0, 4);
-  m.innerHTML = head(t('bulkAllocation'), t('leave')) +
+  m.innerHTML = head(t('bulkAllocation'), crumbLink(t('leave'), '#/leave')) +
     `<div class="grid cols-2">
       <form class="card grid" id="bf" style="gap:12px">
         <fieldset style="border:none;padding:0;margin:0"><legend class="muted small">${esc(t('mode'))}</legend>
@@ -223,7 +227,7 @@ export async function pageBulk(m) {
   const loadAssignments = async () => {
     const asg = await get('/leave-policy-assignments');
     $('#asg').innerHTML = asg.length ? `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('employee'))}</th><th>${esc(t('policies'))}</th><th>${esc(t('period'))}</th><th>${esc(t('status'))}</th><th></th></tr></thead><tbody>${asg.map((a) => `<tr><td>${esc(a.employee_name)}</td><td>${esc(a.policy_name)}</td><td class="num">${fmtDate(a.from_date)} → ${fmtDate(a.to_date)}</td><td>${esc(statusText(a.status))}</td><td>${a.status === 'Submitted' ? `<button class="btn sm danger" data-cancel="${a.id}">${esc(t('cancel'))}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`;
-    $$('[data-cancel]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('cancel') + '?')) return; try { await post(`/leave-policy-assignments/${b.dataset.cancel}/cancel`, {}); toast(t('cancel') + ' ✓'); loadAssignments(); } catch (e) { fail(e); } }; });
+    $$('[data-cancel]', m).forEach((b) => { b.onclick = async () => { const a = asg.find((x) => String(x.id) === b.dataset.cancel); if (!(await confirmAction(`${t('cancel')}: ${a ? a.employee_name : ''} · ${a ? a.policy_name : ''}? ${t('cannotUndo')}`))) return; try { await post(`/leave-policy-assignments/${b.dataset.cancel}/cancel`, {}); toast(t('cancel') + ' ✓'); loadAssignments(); } catch (e) { fail(e); } }; });
   };
   await loadAssignments();
 }
@@ -232,11 +236,10 @@ export async function pageBulk(m) {
 export async function pagePolicies(m) {
   const pols = await get('/leave-policies');
   const types = S.meta.leaveTypes;
-  m.innerHTML = head(t('policies'), t('leave'), `<button class="btn primary icon-btn" id="np" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
+  m.innerHTML = head(t('policies'), crumbLink(t('leave'), '#/leave'), `<button class="btn primary icon-btn" id="np" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
     (pols.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('policyName'))}</th><th>${esc(t('status'))}</th><th>${esc(t('rowsCount'))}</th><th></th></tr></thead><tbody>
     ${pols.map((p) => `<tr><td><strong>${esc(p.name)}</strong></td><td>${p.status === 'Submitted' ? `<span class="chip st-ok">${esc(t('submitted'))}</span>` : `<span class="chip st-warn">${esc(t('draft'))}</span>`}</td><td class="num">${p.row_count}</td><td class="actions">
-      ${p.status === 'Draft' ? `<button class="btn sm" data-sub="${p.id}">${esc(t('submit'))}</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-delp="${p.id}">${esc(t('delete'))}</button>` : `<button class="btn sm" data-rename="${p.id}">${esc(t('rename'))}</button>`}
-      <button class="btn sm" data-assign="${p.id}">${esc(t('assignPolicy'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))) +
+      ${p.status === 'Draft' ? `<button class="btn sm" data-sub="${p.id}">${esc(t('submit'))}</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-delp="${p.id}">${esc(t('delete'))}</button>` : `<button class="btn sm" data-rename="${p.id}">${esc(t('rename'))}</button> <button class="btn sm" data-assign="${p.id}">${esc(t('assignPolicy'))}</button>`}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))) +
     `<p class="muted small" style="margin-top:8px">${esc(t('rowsLocked'))}</p>`;
   const rowsEditor = (current = []) => `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('maxPerPeriod'))}</th><th>${esc(t('annualAllocation'))}</th><th>${esc(t('marriedAllocation'))}</th></tr></thead><tbody>${types.map((ty) => {
     const row = current.find((r) => r.leave_type_id === ty.id);
@@ -248,18 +251,18 @@ export async function pagePolicies(m) {
   });
   $('#np').onclick = () => policyModal(null, rowsEditor, collectRows);
   $$('[data-sub]', m).forEach((b) => { b.onclick = async () => { try { await post(`/leave-policies/${b.dataset.sub}/submit`, {}); toast(t('submitted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
-  $$('[data-delp]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/leave-policies/${b.dataset.delp}`); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
+  $$('[data-delp]', m).forEach((b) => { b.onclick = async () => { const p = pols.find((x) => String(x.id) === b.dataset.delp); if (!(await confirmAction(`${t('delete')} ${p ? p.name : ''}? ${t('cannotUndo')}`))) return; try { await del(`/leave-policies/${b.dataset.delp}`); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
   $$('[data-edit]', m).forEach((b) => { b.onclick = async () => policyModal(await get(`/leave-policies/${b.dataset.edit}`), rowsEditor, collectRows); });
   $$('[data-rename]', m).forEach((b) => { b.onclick = () => policyModal(pols.find((x) => x.id === Number(b.dataset.rename)), rowsEditor, collectRows, true); });
-  $$('[data-assign]', m).forEach((b) => { b.onclick = () => assignModal(Number(b.dataset.assign)); });
+  $$('[data-assign]', m).forEach((b) => { b.onclick = () => assignModal(Number(b.dataset.assign), pols.find((x) => x.id === Number(b.dataset.assign))?.name ?? ''); });
 }
 
 function policyModal(p, rowsEditor, collectRows, renameOnly = false) {
   const html = `<form id="pf" class="grid" style="gap:12px">
     ${field(t('policyName'), `<input name="name" required value="${esc(p?.name ?? '')}">`, true)}
     ${renameOnly ? `<div class="notice warn">${esc(t('rowsLocked'))}</div>` : `<div class="notice">${esc(t('policyRows'))}</div>${rowsEditor(p?.rows ?? [])}`}
-    <div class="row" style="justify-content:flex-end"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
-  modal(p ? p.name : t('create'), html, {
+    <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
+  modal(p ? `${t('edit')}: ${p.name}` : `${t('create')}: ${t('policies')}`, html, {
     wide: true,
     onMount: (ov, close) => {
       $('#pf', ov).onsubmit = async (e) => {
@@ -275,15 +278,26 @@ function policyModal(p, rowsEditor, collectRows, renameOnly = false) {
   });
 }
 
-function assignModal(policyId) {
+async function assignModal(policyId, policyName = '') {
   const yr = S.meta.today.slice(0, 4);
+  const nameYear = (String(policyName).match(/\b(20\d{2})\b/) || [])[1];
+  let lastYear = '';
+  if (!nameYear) {
+    try {
+      const all = await get('/leave-policy-assignments');
+      lastYear = all.filter((a) => a.policy_id === policyId).map((a) => String(a.from_date).slice(0, 4)).sort().pop() ?? '';
+    } catch { /* the period stays editable below */ }
+  }
+  const defYear = nameYear || lastYear || yr;
   const html = `<form id="af2" class="form-grid">
     ${field(t('employee'), `<select name="employeeId" required>${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, '', '—')}</select>`, true)}
-    ${field(t('from'), `<input type="date" name="fromDate" value="${yr}-01-01" required>`, true)}
-    ${field(t('to'), `<input type="date" name="toDate" value="${yr}-12-31" required>`, true)}
-    <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('assignPolicy'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
-  modal(t('assignPolicy'), html, {
+    ${field(t('from'), `<input type="date" name="fromDate" value="${defYear}-01-01" required>`, true)}
+    ${field(t('to'), `<input type="date" name="toDate" value="${defYear}-12-31" required>`, true)}
+    <label class="check" style="grid-column:1/-1"><input type="checkbox" id="afconfirm"> ${esc(t('confirmPeriod'))}</label>
+    <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" id="afgo" disabled>${esc(t('assignPolicy'))}</button></div></form>`;
+  modal(`${t('assignPolicy')}: ${policyName}`, html, {
     onMount: (ov, close) => {
+      $('#afconfirm', ov).addEventListener('change', (e) => { $('#afgo', ov).disabled = !e.target.checked; });
       $('#af2', ov).onsubmit = async (e) => {
         e.preventDefault();
         const v = formValues(e.target);
@@ -312,7 +326,7 @@ export async function pageLeaveTypes(m) {
       x.is_lwp && t('isLwp'), x.allow_negative && t('allowNegative'), x.allow_half_day && t('allowHalf'),
     ].filter(Boolean).join(' · ');
   };
-  m.innerHTML = head(t('leaveTypes'), t('leave'), `<button class="btn primary icon-btn" id="nt" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
+  m.innerHTML = head(t('leaveTypes'), crumbLink(t('leave'), '#/leave'), `<button class="btn primary icon-btn" id="nt" aria-label="${esc(t('create'))}" data-tip="${esc(t('create'))}">${ic('plus')}</button>`) +
     `<div class="table-wrap" data-api="/leave-types"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('maxPerPeriod'))}</th><th>${esc(t('maxContinuous'))}</th><th>${esc(t('applicableAfter'))}</th><th>${esc(t('leaveTypeAudience'))}</th><th>${esc(t('active'))}</th><th></th></tr></thead><tbody>
     ${types.map((x) => `<tr data-id="${x.id}"><td><span class="swatch" style="background:${esc(x.color)}"></span>${esc(x.name_en)}</td><td dir="rtl">${esc(x.name_ar)}</td><td class="num">${x.max_leaves_per_period || '—'}</td><td class="num">${x.max_continuous_days || '—'}</td><td class="num">${x.applicable_after_days || '—'}</td><td class="small">${esc(flags(x))}</td><td>${x.is_active ? chip('Active') : chip('Inactive')}</td><td class="actions"><button class="btn sm" data-et="${x.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dt="${x.id}">${esc(t('delete'))}</button></td></tr>`).join('')}
     </tbody></table></div>`;
@@ -348,9 +362,9 @@ export async function pageLeaveTypes(m) {
       </div>
       <div class="small muted" style="margin-top:8px">${esc(t('audienceHint'))}</div>
     </fieldset>
-    <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+    <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
   };
-  const open = (x) => modal(x ? x.name_en : t('create'), form(x ?? {}), {
+  const open = (x) => modal(x ? `${t('edit')}: ${x.name_en}` : `${t('create')}: ${t('leaveTypes')}`, form(x ?? {}), {
     wide: true,
     onMount: (ov, close) => {
       $$('.scope-q', ov).forEach((inp) => {
@@ -374,13 +388,13 @@ export async function pageLeaveTypes(m) {
   });
   $('#nt').onclick = () => open(null);
   $$('[data-et]', m).forEach((b) => { b.onclick = () => open(types.find((x) => x.id === Number(b.dataset.et))); });
-  $$('[data-dt]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/leave-types/${b.dataset.dt}`); toast(t('deleted') + ' ✓'); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
+  $$('[data-dt]', m).forEach((b) => { b.onclick = async () => { const x = types.find((r) => String(r.id) === b.dataset.dt); if (!(await confirmAction(`${t('delete')} ${x ? x.name_en : ''}? ${t('cannotUndo')}`))) return; try { await del(`/leave-types/${b.dataset.dt}`); toast(t('deleted') + ' ✓'); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
 }
 
 // ---------- block list ----------
 export async function pageBlock(m) {
   const rows = await get('/leave-block-list');
-  m.innerHTML = head(t('blockList'), t('leave')) +
+  m.innerHTML = head(t('blockList'), crumbLink(t('leave'), '#/leave')) +
     `<div class="grid cols-2"><section class="card"><h2>${esc(t('blockList'))}</h2>${rows.length ? `<div class="table-wrap" style="border:none" data-api="/leave-block-list"><table><thead><tr><th>${esc(t('period'))}</th><th>${esc(t('department'))}</th><th>${esc(t('reason'))}</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr data-id="${r.id}"><td class="num">${fmtDate(r.from_date)} → ${fmtDate(r.to_date)}</td><td>${esc(r.department_en ?? t('allDepartments'))}</td><td>${esc(r.reason)}</td><td><button class="btn sm danger" data-bd="${r.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
     <form class="card form-grid" id="bl" style="align-content:start">
       ${field(t('blockedFrom'), `<input type="date" name="fromDate" required value="${S.meta.today}">`, true)}
@@ -393,5 +407,5 @@ export async function pageBlock(m) {
     const v = formValues(e.target);
     try { await post('/leave-block-list', { ...v, departmentId: v.departmentId ? Number(v.departmentId) : null }); toast(t('save') + ' ✓'); refresh(); } catch (err) { fail(err); }
   };
-  $$('[data-bd]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/leave-block-list/${b.dataset.bd}`); refresh(); } catch (e) { fail(e); } }; });
+  $$('[data-bd]', m).forEach((b) => { b.onclick = async () => { const r = rows.find((x) => String(x.id) === b.dataset.bd); if (!(await confirmAction(`${t('delete')} ${r ? `${fmtDate(r.from_date)} → ${fmtDate(r.to_date)}` : ''}? ${t('cannotUndo')}`))) return; try { await del(`/leave-block-list/${b.dataset.bd}`); refresh(); } catch (e) { fail(e); } }; });
 }

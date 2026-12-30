@@ -26,6 +26,11 @@ export function getSetting(db, key) {
   return row ? row.value : null;
 }
 
+export function trackingStart(db) {
+  const v = getSetting(db, 'attendance_tracking_start');
+  return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+}
+
 export function getAllSettings(db) {
   return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
 }
@@ -51,6 +56,7 @@ const DEFAULT_SETTINGS = {
   employee_series_prefix: 'EMP-',
   employee_series_next: '1',
   attendance_backdated_days: '31',
+  attendance_tracking_start: '',
   attendance_future_allowed: '0',
   leave_prohibit_self_approval: '1',
   leave_backdated_days: '',

@@ -41,7 +41,7 @@ describe('database reset (Settings → Database → Erase all data)', () => {
 
     for (const table of APP_TABLES) {
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get();
-      if (table === 'settings') assert.equal(n, 15, 'factory settings restored');
+      if (table === 'settings') assert.equal(n, 16, 'factory settings restored');
       else assert.equal(n, 0, `${table} should be empty`);
     }
 
@@ -65,13 +65,13 @@ describe('database reset (Settings → Database → Erase all data)', () => {
   });
 
   test('HTTP: confirmation is required; meta and settings come back empty/default', async () => {
-    const { server } = createServer({ dbFile: ':memory:' });
+    const { server, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const req = async (method, path, body) => {
       const res = await fetch(base + path, {
         method,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
+        headers: body ? { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken } : (method === 'GET' ? {} : { 'X-Attendance-Token': attendanceToken, 'Content-Type': 'application/json' }),
         body: body ? JSON.stringify(body) : undefined,
       });
       const text = await res.text();

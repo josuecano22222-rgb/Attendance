@@ -1,6 +1,7 @@
 import { monthRange, dateRange, weekday, addDays, isDate } from '../core/dates.js';
 import { bad } from '../core/errors.js';
 import { weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
+import { trackingStart } from './common.js';
 import { CODES, PRESENT_CODES } from '../core/statuses.js';
 
 /** Employee x day matrix for one month, built from the attendance records and the employee's calendar. */
@@ -19,6 +20,7 @@ export function monthlySheet(db, clock, f) {
   const byKey = new Map(recs.map((r) => [`${r.employee_id}|${r.att_date}`, r]));
   const days = dateRange(from, to);
   const today = clock.today();
+  const trackStart = trackingStart(db);
   const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), WO: 0, unmarked: 0, late: 0, early: 0 };
 
   const rows = emps.map((e) => {
@@ -34,7 +36,8 @@ export function monthlySheet(db, clock, f) {
         leaveId = rec.leave_application_id;
         if (rec.late_entry) totals.late++;
         if (rec.early_exit) totals.early++;
-      } else if (weekly.includes(weekday(d))) code = 'WO';
+      } else if (trackStart && d < trackStart) code = '';
+      else if (weekly.includes(weekday(d))) code = 'WO';
       else code = d > today ? '' : '-';
       if (code === '-') totals.unmarked++;
       else if (code && code !== '' && code in totals) totals[code]++;
@@ -84,7 +87,7 @@ export function dashboard(db, clock) {
       halfDayToday: countCodes(['HA', 'HP']),
       onLeaveToday,
       onLeaveThisMonth: onLeaveMonth,
-      unmarkedToday: Math.max(0, activeCount - markedEmployees),
+      unmarkedToday: trackingStart(db) && today < trackingStart(db) ? 0 : Math.max(0, activeCount - markedEmployees),
       pendingLeaveRequests: pendingLeave,
       lateToday,
       earlyToday,
@@ -97,7 +100,8 @@ export function dashboard(db, clock) {
 /** CSV with a UTF-8 BOM so Arabic opens correctly in Excel. */
 export function toCsv(columns, rows) {
   const esc = (v) => {
-    const s = v == null ? '' : String(v);
+    let s = v == null ? '' : String(v);
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [columns.map((c) => esc(c.label)).join(',')];

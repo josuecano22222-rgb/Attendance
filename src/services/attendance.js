@@ -1,5 +1,5 @@
-import { transaction, audit, getSetting, notify } from './common.js';
-import { isDate, addDays, weekday, dateRange, monthRange } from '../core/dates.js';
+import { transaction, audit, getSetting, trackingStart, notify } from './common.js';
+import { isDate, addDays, daysBetween, weekday, dateRange, monthRange } from '../core/dates.js';
 import { bad, conflict, notFound, AppError } from '../core/errors.js';
 import { getEmployee, nonWorkingReason, weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
 import { CODES, MANUAL_CODES, PRESENT_CODES, isManualCode, statusLabel } from '../core/statuses.js';
@@ -103,6 +103,70 @@ export function markBulk(db, clock, { date, employeeIds, status, lateEntry, earl
 }
 
 /**
+ * Plans a date-range mark without writing: every employee/date pair is either
+ * planned or skipped with a reason. Date-level rules (future/backdating) throw
+ * before anything is planned, so a failing date aborts the whole range.
+ */
+function attendanceRangePlan(db, clock, { from, to, employeeIds, status, lateEntry, earlyExit }) {
+  if (!isDate(from) || !isDate(to) || from > to) throw bad('Enter a valid date range');
+  if (daysBetween(from, to) > 366) throw bad('Date range is too large (at most 366 days)');
+  if (!isManualCode(status)) throw bad(CHOOSE_STATUS);
+  const ids = [...new Set((employeeIds ?? []).map(Number))];
+  if (!ids.length) throw bad('Select at least one employee');
+  const today = clock.today();
+  const rawLimit = getSetting(db, 'attendance_backdated_days');
+  for (const d of dateRange(from, to)) {
+    if (d > today && getSetting(db, 'attendance_future_allowed') !== '1') throw bad('Attendance cannot be marked for a future date');
+    if (rawLimit !== null && rawLimit !== '') {
+      const limit = Number(rawLimit);
+      if (Number.isFinite(limit) && limit >= 0 && d < addDays(today, -limit)) throw bad(`Attendance can be marked at most ${limit} days back`);
+    }
+  }
+  const planned = [];
+  const skipped = [];
+  for (const d of dateRange(from, to)) {
+    for (const id of ids) {
+      const emp = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
+      if (!emp) { skipped.push({ employeeId: id, date: d, reason: 'Employee not found' }); continue; }
+      const name = `${emp.first_name} ${emp.last_name}`.trim();
+      const skip = (reason) => skipped.push({ employeeId: id, name, date: d, reason });
+      if (!ACTIVE_EMPLOYEE.includes(emp.status)) { skip(`Status is ${emp.status}`); continue; }
+      if (d < emp.joining_date || (emp.relieving_date && d > emp.relieving_date)) { skip('Outside employment dates'); continue; }
+      const ts = trackingStart(db);
+      if (ts && d < ts) { skip('Before tracking start'); continue; }
+      if (approvedLeaveOn(db, emp.id, d)) { skip('On approved leave'); continue; }
+      if (nonWorkingReason(db, emp, d)) { skip('Weekly off'); continue; }
+      if (db.prepare('SELECT id FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, d)) { skip('Already marked'); continue; }
+      planned.push({ emp, employeeId: id, name, date: d, status, lateEntry: !!lateEntry, earlyExit: !!earlyExit });
+    }
+  }
+  return { from, to, planned, skipped };
+}
+
+/** Preview of a date-range mark: what would be created and every skip, with reasons. */
+export function previewAttendanceRange(db, clock, input) {
+  const plan = attendanceRangePlan(db, clock, input);
+  return {
+    from: plan.from, to: plan.to,
+    planned: plan.planned.map(({ emp, ...rest }) => rest),
+    skipped: plan.skipped,
+  };
+}
+
+/** Date-range marking in ONE transaction: a failing date saves nothing. */
+export function markAttendanceRange(db, clock, input) {
+  return transaction(db, () => {
+    const plan = attendanceRangePlan(db, clock, input);
+    const created = [];
+    for (const p of plan.planned) {
+      const id = insertAttendance(db, clock, p.emp, { date: p.date, status: p.status, lateEntry: p.lateEntry, earlyExit: p.earlyExit, source: 'Manual' });
+      created.push({ employeeId: p.employeeId, name: p.name, date: p.date, attendanceId: id });
+    }
+    return { from: plan.from, to: plan.to, created, createdCount: created.length, skipped: plan.skipped };
+  });
+}
+
+/**
  * Attendance Tool data: employees with no record, employees with a record, and
  * employees who cannot be marked on this date, each skipped one with its reason.
  */
@@ -148,6 +212,11 @@ export function listAttendance(db, f = {}) {
   if (f.from) { where.push('a.att_date >= ?'); args.push(f.from); }
   if (f.to) { where.push('a.att_date <= ?'); args.push(f.to); }
   if (f.status && f.status !== 'all') { where.push('a.status = ?'); args.push(f.status); }
+  if (f.codes) {
+    const codes = String(f.codes).split(',').map((x) => x.trim()).filter((x) => CODES.includes(x));
+    if (codes.length) { where.push(`a.status IN (${codes.map(() => '?').join(',')})`); args.push(...codes); }
+  }
+  if (f.late === '1' || f.late === 1) where.push("(a.status = 'L' OR a.late_entry = 1)");
   if (f.employeeId) { where.push('a.employee_id = ?'); args.push(Number(f.employeeId)); }
   if (f.departmentId) { where.push('e.department_id = ?'); args.push(Number(f.departmentId)); }
   if (f.source) { where.push('a.source = ?'); args.push(f.source); }
@@ -170,6 +239,8 @@ export function updateAttendance(db, clock, id, raw) {
     const cur = db.prepare('SELECT * FROM attendance WHERE id = ?').get(Number(id));
     if (!cur) throw notFound('Attendance record not found');
     if (cur.leave_application_id) throw conflict('This record comes from a leave application. Change it through the leave application.');
+    const emp = getEmployee(db, cur.employee_id);
+    checkDate(db, clock, emp, cur.att_date);
     const next = {
       status: raw.status ?? cur.status,
       remaining_half_status: raw.remainingStatus !== undefined ? raw.remainingStatus || null : (CODES.includes(cur.remaining_half_status) ? cur.remaining_half_status : null),
@@ -191,11 +262,12 @@ export function updateAttendance(db, clock, id, raw) {
   });
 }
 
-export function deleteAttendance(db, id) {
+export function deleteAttendance(db, id, clock = null) {
   return transaction(db, () => {
     const cur = db.prepare('SELECT * FROM attendance WHERE id = ?').get(Number(id));
     if (!cur) throw notFound('Attendance record not found');
     if (cur.leave_application_id) throw conflict('This record comes from a leave application. Cancel the leave to remove it.');
+    if (clock) checkDate(db, clock, getEmployee(db, cur.employee_id), cur.att_date);
     db.prepare('DELETE FROM attendance WHERE id = ?').run(cur.id);
     audit(db, 'attendance', cur.id, 'delete', { status: cur.status, date: cur.att_date });
     return { ok: true };
@@ -224,7 +296,7 @@ export function dailyStatus(db, clock, date) {
      ORDER BY e.employee_number`,
   ).all(date, date, ...ACTIVE_EMPLOYEE);
   const recs = new Map(
-    db.prepare('SELECT employee_id, status FROM attendance WHERE att_date = ?').all(date).map((r) => [r.employee_id, r.status]),
+    db.prepare('SELECT employee_id, status, id, source, leave_application_id, late_entry, early_exit, notes FROM attendance WHERE att_date = ?').all(date).map((r) => [r.employee_id, r]),
   );
   const [mFrom] = monthRange(date.slice(0, 7));
   const presentPh = PRESENT_CODES.map(() => '?').join(',');
@@ -239,8 +311,10 @@ export function dailyStatus(db, clock, date) {
       .all(yFrom, date)
       .map((r) => r.employee_id),
   );
+  const trackStart = trackingStart(db);
   const rows = emps.map((e) => {
-    const code = recs.get(e.id) ?? null;
+    const rec = recs.get(e.id) ?? null;
+    const code = rec ? rec.status : null;
     return {
       employeeId: e.id,
       employeeNumber: e.employee_number,
@@ -249,13 +323,20 @@ export function dailyStatus(db, clock, date) {
       departmentAr: e.department_ar ?? '',
       status: e.status,
       code,
-      state: code ? 'recorded' : isOff ? 'off' : 'missing',
+      attendanceId: rec ? rec.id : null,
+      lateEntry: rec ? rec.late_entry : 0,
+      earlyExit: rec ? rec.early_exit : 0,
+      note: rec ? rec.notes : '',
+      source: rec ? rec.source : null,
+      leaveApplicationId: rec ? rec.leave_application_id : null,
+      state: code ? 'recorded' : (trackStart && date < trackStart) ? 'before' : isOff ? 'off' : 'missing',
       presentThisMonth: presentMtd.get(e.id) ?? 0,
       hasLeaveThisYear: onLeave.has(e.id),
     };
   });
   return {
     date,
+    trackingStartsOn: trackStart,
     weeklyOff: isOff,
     rows,
     summary: {
@@ -263,6 +344,7 @@ export function dailyStatus(db, clock, date) {
       recorded: rows.filter((r) => r.state === 'recorded').length,
       present: rows.filter((r) => r.code && PRESENT_CODES.includes(r.code)).length,
       off: rows.filter((r) => r.state === 'off').length,
+      before: rows.filter((r) => r.state === 'before').length,
       missing: rows.filter((r) => r.state === 'missing').length,
     },
     noLeaveThisYear: rows.filter((r) => !r.hasLeaveThisYear).map((r) => ({ employeeId: r.employeeId, name: r.name })),
@@ -306,7 +388,8 @@ export function presentDayCounts(db, clock, employeeId, f = {}) {
   const to = isDate(f.to) ? f.to : clock.today();
   const from = isDate(f.from) ? f.from : `${to.slice(0, 4)}-01-01`;
   if (from > to) throw bad('The from date must be on or before the to date');
-  const start = emp.joining_date > from ? emp.joining_date : from;
+  const trackStart = trackingStart(db);
+  const start = [emp.joining_date, from, trackStart].filter(Boolean).sort().at(-1);
   const end = emp.relieving_date && emp.relieving_date < to ? emp.relieving_date : to;
   const byCode = Object.fromEntries(CODES.map((c) => [c, 0]));
   let present = 0;

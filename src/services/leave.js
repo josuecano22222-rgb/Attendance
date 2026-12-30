@@ -185,6 +185,88 @@ export function calcLeaveDays({ from, to, halfDay, halfDate, weekendDays }) {
 }
 
 // ---------- ledger balances ----------
+const roundDays = (n) => Math.round(n * 100) / 100;
+
+/** Submitted allocation periods for one employee + leave type, oldest first. */
+export function allocationPeriods(db, employeeId, leaveTypeId) {
+  return db.prepare(
+    `SELECT * FROM leave_allocations
+     WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted'
+     ORDER BY from_date, id`,
+  ).all(employeeId, leaveTypeId);
+}
+
+function allocationForDate(allocations, date) {
+  // Latest-starting covering period wins deterministically if legacy data overlaps.
+  return [...allocations]
+    .filter((a) => a.from_date <= date && date <= a.to_date)
+    .sort((x, y) => y.from_date.localeCompare(x.from_date) || x.to_date.localeCompare(y.to_date) || x.id - y.id)[0] ?? null;
+}
+
+function applicationBreakdown(db, app) {
+  return calcLeaveDays({
+    from: app.from_date, to: app.to_date,
+    halfDay: !!app.half_day, halfDate: app.half_day_date,
+    weekendDays: weekendFor(db),
+  });
+}
+
+function overlapDays(breakdown, alloc) {
+  return breakdown.reduce((sum, d) => sum + (d.date >= alloc.from_date && d.date <= alloc.to_date ? d.value : 0), 0);
+}
+
+/**
+ * Balances per allocation period. A grant only counts inside its own period, and
+ * application debits are apportioned across periods by working days, so a 2027
+ * grant can never cover 2026 leave and an unused 2026 balance cannot leak into 2027
+ * unless a carry_forward ledger row posts it into the later period.
+ */
+export function periodBalances(db, employeeId, leaveTypeId, { excludeApplicationId = 0 } = {}) {
+  const allocations = allocationPeriods(db, employeeId, leaveTypeId);
+  const periods = allocations.map((a) => ({
+    allocationId: a.id, fromDate: a.from_date, toDate: a.to_date,
+    total: 0, used: 0, expired: 0, other: 0, balance: 0, pending: 0, available: 0,
+  }));
+  const byId = new Map(periods.map((p) => [p.allocationId, p]));
+  const apps = new Map(db.prepare('SELECT * FROM leave_applications WHERE employee_id = ? AND leave_type_id = ?').all(employeeId, leaveTypeId).map((a) => [a.id, a]));
+  const rows = db.prepare('SELECT * FROM leave_ledger WHERE employee_id = ? AND leave_type_id = ? ORDER BY id').all(employeeId, leaveTypeId);
+  for (const row of rows) {
+    if (row.transaction_type === 'application' || row.transaction_type === 'application_reversal') {
+      const app = apps.get(Number(row.source_id));
+      const segmentAlloc = allocationForDate(allocations, row.from_date);
+      if (segmentAlloc && row.from_date >= segmentAlloc.from_date && row.to_date <= segmentAlloc.to_date) {
+        byId.get(segmentAlloc.id).used -= row.leaves;
+      } else if (app) {
+        const bd = applicationBreakdown(db, app);
+        const totalDays = bd.days || Math.abs(row.leaves) || 1;
+        for (const alloc of allocations) {
+          const share = overlapDays(bd.breakdown, alloc);
+          if (share > 0) byId.get(alloc.id).used -= row.leaves * (share / totalDays);
+        }
+      }
+      continue;
+    }
+    const alloc = allocationForDate(allocations, row.from_date);
+    if (!alloc) continue;
+    const p = byId.get(alloc.id);
+    if (row.transaction_type === 'expiry') p.expired -= row.leaves;
+    else if (row.transaction_type === 'adjustment' || row.transaction_type === 'encashment') p.other += row.leaves;
+    else p.total += row.leaves; // allocation / allocation_reversal / carry_forward
+  }
+  for (const app of apps.values()) {
+    if (app.status !== 'Open' || app.id === Number(excludeApplicationId)) continue;
+    const bd = applicationBreakdown(db, app);
+    for (const alloc of allocations) byId.get(alloc.id).pending += overlapDays(bd.breakdown, alloc);
+  }
+  for (const p of periods) {
+    p.total = roundDays(p.total); p.used = roundDays(p.used); p.expired = roundDays(p.expired);
+    p.other = roundDays(p.other); p.pending = roundDays(p.pending);
+    p.balance = roundDays(p.total - p.used - p.expired + p.other);
+    p.available = roundDays(p.balance - p.pending);
+  }
+  return periods;
+}
+
 /** Balance = sum of all ledger entries. */
 export function ledgerBalance(db, employeeId, leaveTypeId) {
   return db
@@ -216,6 +298,7 @@ export function leaveSummary(db, employeeId) {
       )
       .get(emp.id, t.id);
     const pending = pendingDays(db, emp.id, t.id);
+    const periods = periodBalances(db, emp.id, t.id);
     const scope = scopes.get(Number(t.id)) ?? { employeeIds: [], departmentIds: [], maritalEligibility: t.marital_eligibility ?? 'Any' };
     const scopedType = { ...t, employee_ids: scope.employeeIds, department_ids: scope.departmentIds };
     const eligError = leaveTypeEligibilityError(db, emp, scopedType);
@@ -239,9 +322,10 @@ export function leaveSummary(db, employeeId) {
       expired: s.expired,
       other: s.other,
       pending,
+      periods,
       balance: s.balance,
       available: s.balance - pending,
-      selectable: !eligError && (s.balance > 0 || !!t.is_lwp),
+      selectable: !eligError && (!!t.is_lwp || !!t.allow_negative || periods.some((p) => p.available > 0)),
     };
   });
 }
@@ -335,17 +419,47 @@ export function validateApplication(db, clock, input, mode = 'submit') {
     .get(emp.id, from, to, ...PRESENT_CODES);
   if (att) errors.push(`Attendance is already marked ${statusLabel(att.status)} (${att.status}) on ${att.att_date}, so leave cannot cover that day`);
 
-  const approverId = input.approverId != null && input.approverId !== '' ? Number(input.approverId) : resolveApprover(db, emp);
+  const assignedApproverId = resolveApprover(db, emp);
+  const approverId = input.approverId != null && input.approverId !== '' ? Number(input.approverId) : assignedApproverId;
   if (!approverId) {
     if (getSetting(db, 'leave_approver_required') === '1') errors.push('No approver: set a leave approver, a manager, or a department head');
   } else if (approverId === emp.id && getSetting(db, 'leave_prohibit_self_approval') === '1') {
     errors.push('Self-approval is not allowed');
+  } else if (assignedApproverId && approverId !== assignedApproverId) {
+    const assigned = db.prepare('SELECT first_name, last_name FROM employees WHERE id = ?').get(assignedApproverId);
+    const who = assigned ? `${assigned.first_name} ${assigned.last_name}`.trim() : 'the assigned approver';
+    errors.push(`Only the assigned approver (${who}) can decide this application`);
   }
 
   const balanceBefore = ledgerBalance(db, emp.id, type.id);
   const pending = pendingDays(db, emp.id, type.id, Number(input.id ?? 0));
-  if (mode === 'submit' && !type.is_lwp && !type.allow_negative && balanceBefore - pending < calc.days) {
-    warnings.push(`Only ${balanceBefore - pending} day(s) available; this application needs ${calc.days}. Approval will be refused.`);
+  const periods = periodBalances(db, emp.id, type.id, { excludeApplicationId: Number(input.id ?? 0) });
+  const allocations = allocationPeriods(db, emp.id, type.id);
+  const requestedByAlloc = new Map();
+  const uncovered = [];
+  for (const day of calc.breakdown) {
+    if (!day.value) continue;
+    const alloc = allocationForDate(allocations, day.date);
+    if (alloc) requestedByAlloc.set(alloc.id, (requestedByAlloc.get(alloc.id) ?? 0) + day.value);
+    else uncovered.push(day.date);
+  }
+  const periodChecks = periods.map((p) => ({ ...p, requested: roundDays(requestedByAlloc.get(p.allocationId) ?? 0) }));
+  if (!type.is_lwp && !type.allow_negative) {
+    if (uncovered.length) {
+      const msg = `No ${type.name_en} allocation covers ${uncovered[0]}${uncovered.length > 1 ? ` (${uncovered.length} day(s) uncovered)` : ''} for this leave`;
+      if (mode === 'approve') errors.push(msg);
+      else warnings.push(`${msg}. Approval will be refused.`);
+    }
+    for (const p of periodChecks) {
+      if (p.requested > p.available) {
+        const msg = `Insufficient balance for ${type.name_en} (${p.fromDate} to ${p.toDate}): ${p.available} day(s) available, ${p.requested} requested`;
+        if (mode === 'approve') errors.push(msg);
+        else warnings.push(msg);
+      }
+    }
+    if (mode === 'submit' && !periodChecks.length && balanceBefore - pending < calc.days) {
+      warnings.push(`Only ${balanceBefore - pending} day(s) available; this application needs ${calc.days}. Approval will be refused.`);
+    }
   }
   return {
     errors,
@@ -354,6 +468,8 @@ export function validateApplication(db, clock, input, mode = 'submit') {
     type,
     calc,
     approverId,
+    assignedApproverId,
+    periods: periodChecks,
     balanceBefore,
     pending,
     balanceAfter: balanceBefore - (calc.days || 0),
@@ -447,6 +563,12 @@ function assertDecidable(db, app, approverId) {
   if (approver.id === app.employee_id && getSetting(db, 'leave_prohibit_self_approval') === '1') {
     throw bad('Self-approval is not allowed. Another person must decide this application.');
   }
+  const emp = getEmployee(db, app.employee_id);
+  const expected = app.approver_id ?? resolveApprover(db, emp);
+  if (expected && approverId !== expected) {
+    const assigned = getEmployee(db, expected);
+    throw bad(`Only the assigned approver (${assigned.first_name} ${assigned.last_name}`.trim() + ') can decide this application');
+  }
 }
 
 export function approveLeave(db, clock, id, { approverId, note = '' }) {
@@ -462,10 +584,23 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
       throw conflict(`Insufficient balance: ${balance} day(s) available, ${app.total_days} requested`, { balance, requested: app.total_days });
     }
     const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
-       VALUES (?, ?, ?, ?, ?, 'application', 'leave_application', ?, ?, ?)`,
-    ).run(emp.id, type.id, app.from_date, app.to_date, -app.total_days, app.id, `Leave #${app.id}`, now);
+    const allocations = allocationPeriods(db, emp.id, type.id);
+    const segments = [];
+    for (const day of v.calc.breakdown) {
+      if (!day.value) continue;
+      const alloc = allocationForDate(allocations, day.date);
+      const key = alloc ? alloc.id : 0;
+      const lastSeg = segments[segments.length - 1];
+      if (lastSeg && lastSeg.key === key) { lastSeg.to = day.date; lastSeg.days = roundDays(lastSeg.days + day.value); }
+      else segments.push({ key, from: day.date, to: day.date, days: day.value });
+    }
+    if (!segments.length) segments.push({ key: 0, from: app.from_date, to: app.to_date, days: app.total_days });
+    for (const seg of segments) {
+      db.prepare(
+        `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+         VALUES (?, ?, ?, ?, ?, 'application', 'leave_application', ?, ?, ?)`,
+      ).run(emp.id, type.id, seg.from, seg.to, -seg.days, app.id, `Leave #${app.id}`, now);
+    }
     applyLeaveToAttendance(db, app, v.calc, emp, now);
     db.prepare(
       `UPDATE leave_applications SET status = 'Approved', decided_by = ?, decided_at = ?, decision_note = ?, approver_id = ?, updated_at = ? WHERE id = ?`,
@@ -501,10 +636,17 @@ export function cancelLeave(db, clock, id, { note = '' } = {}) {
     const now = new Date().toISOString();
     let attendanceChanged = 0;
     if (app.status === 'Approved') {
-      db.prepare(
-        `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
-         VALUES (?, ?, ?, ?, ?, 'application_reversal', 'leave_application', ?, ?, ?)`,
-      ).run(app.employee_id, app.leave_type_id, app.from_date, app.to_date, app.total_days, app.id, `Cancel leave #${app.id}`, now);
+      const debits = db.prepare(
+        `SELECT from_date, to_date, leaves FROM leave_ledger
+         WHERE transaction_type = 'application' AND source_type = 'leave_application' AND source_id = ? ORDER BY id`,
+      ).all(app.id);
+      const reversals = debits.length ? debits : [{ from_date: app.from_date, to_date: app.to_date, leaves: -app.total_days }];
+      for (const d of reversals) {
+        db.prepare(
+          `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+           VALUES (?, ?, ?, ?, ?, 'application_reversal', 'leave_application', ?, ?, ?)`,
+        ).run(app.employee_id, app.leave_type_id, d.from_date, d.to_date, -d.leaves, app.id, `Cancel leave #${app.id}`, now);
+      }
       attendanceChanged = reverseLeaveAttendance(db, app.id, now);
     }
     db.prepare(`UPDATE leave_applications SET status = 'Cancelled', decision_note = ?, updated_at = ? WHERE id = ?`)
@@ -824,6 +966,39 @@ export function policyPlan(db, emp, policy, fromDate, toDate) {
   };
 }
 
+/** Finds a grant that would double-entitle one leave type: a direct/policy allocation, or a submitted policy assignment whose rows grant this type. */
+function allocationConflict(db, { employeeId, leaveTypeId, fromDate, toDate, excludeAssignmentId = 0 }) {
+  const alloc = db.prepare(
+    `SELECT id, from_date, to_date, policy_assignment_id FROM leave_allocations
+     WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ? ORDER BY id LIMIT 1`,
+  ).get(employeeId, leaveTypeId, toDate, fromDate);
+  if (alloc) return { kind: alloc.policy_assignment_id ? 'assignment' : 'allocation', id: alloc.policy_assignment_id ?? alloc.id, fromDate: alloc.from_date, toDate: alloc.to_date };
+  const assignments = db.prepare(
+    `SELECT id, from_date, to_date FROM leave_policy_assignments
+     WHERE employee_id = ? AND status = 'Submitted' AND id <> ? AND from_date <= ? AND to_date >= ? ORDER BY id`,
+  ).all(employeeId, Number(excludeAssignmentId ?? 0), toDate, fromDate);
+  for (const a of assignments) {
+    const row = db.prepare(
+      'SELECT annual_allocation, annual_allocation_married FROM leave_policy_rows WHERE policy_id = ? AND leave_type_id = ?',
+    ).get(a.id ? db.prepare('SELECT policy_id FROM leave_policy_assignments WHERE id = ?').get(a.id).policy_id : null, leaveTypeId);
+    if (row && (row.annual_allocation > 0 || row.annual_allocation_married > 0)) {
+      return { kind: 'assignment', id: a.id, fromDate: a.from_date, toDate: a.to_date };
+    }
+  }
+  return null;
+}
+
+function assertNoAllocationOverlap(db, { employeeId, leaveTypeId, fromDate, toDate, excludeAssignmentId = 0 }) {
+  const c = allocationConflict(db, { employeeId, leaveTypeId, fromDate, toDate, excludeAssignmentId });
+  if (!c) return;
+  const emp = getEmployee(db, employeeId);
+  const type = getLeaveType(db, leaveTypeId);
+  if (c.kind === 'allocation') {
+    throw conflict(`${emp.first_name} ${emp.last_name} already has a ${type.name_en} allocation for an overlapping period (allocation #${c.id}, ${c.fromDate} to ${c.toDate})`);
+  }
+  throw conflict(`${emp.first_name} ${emp.last_name} already has a policy allocation for ${type.name_en} in an overlapping period (assignment #${c.id}, ${c.fromDate} to ${c.toDate})`);
+}
+
 function insertAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate, leaves, policyAssignmentId = null }) {
   const type = getLeaveType(db, leaveTypeId);
   const emp = getEmployee(db, employeeId);
@@ -832,6 +1007,7 @@ function insertAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate
   if (type.max_leaves_per_period > 0 && leaves > type.max_leaves_per_period) {
     throw bad(`${type.name_en} allows at most ${type.max_leaves_per_period} days per period`);
   }
+  assertNoAllocationOverlap(db, { employeeId, leaveTypeId, fromDate, toDate, excludeAssignmentId: policyAssignmentId ?? 0 });
   const now = clock.now();
   const r = db.prepare(
     `INSERT INTO leave_allocations (employee_id, leave_type_id, from_date, to_date, new_leaves, policy_assignment_id, status, created_at)
@@ -858,6 +1034,9 @@ export function assignPolicy(db, clock, { employeeId, policyId, fromDate, toDate
       `SELECT id FROM leave_policy_assignments WHERE employee_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`,
     ).get(emp.id, toDate, fromDate);
     if (overlap) throw conflict(`${emp.first_name} already has a policy for an overlapping period (assignment #${overlap.id})`);
+    for (const row of plan.rows) {
+      if (row.amount > 0) assertNoAllocationOverlap(db, { employeeId: emp.id, leaveTypeId: row.leaveTypeId, fromDate: plan.start, toDate });
+    }
     const now = clock.now();
     const a = db.prepare(
       `INSERT INTO leave_policy_assignments (employee_id, policy_id, from_date, to_date, status, created_at) VALUES (?,?,?,?,'Submitted',?)`,
@@ -881,7 +1060,8 @@ export function cancelPolicyAssignment(db, clock, id) {
     const allocs = db.prepare(`SELECT * FROM leave_allocations WHERE policy_assignment_id = ? AND status = 'Submitted'`).all(a.id);
     for (const al of allocs) {
       const type = getLeaveType(db, al.leave_type_id);
-      const after = ledgerBalance(db, al.employee_id, al.leave_type_id) - al.new_leaves;
+      const period = periodBalances(db, al.employee_id, al.leave_type_id).find((p) => p.allocationId === al.id);
+      const after = (period ? period.balance : ledgerBalance(db, al.employee_id, al.leave_type_id)) - al.new_leaves;
       if (!type.allow_negative && after < 0) {
         throw conflict(`Cannot cancel: ${type.name_en} has already been used. Cancel those leave applications first.`);
       }
@@ -907,10 +1087,7 @@ export function createAllocation(db, clock, { employeeId, leaveTypeId, fromDate,
     if (!isDate(fromDate) || !isDate(toDate) || fromDate > toDate) throw bad('Enter a valid period');
     const n = Number(leaves);
     if (!(n > 0)) throw bad('Days must be greater than 0');
-    const overlap = db.prepare(
-      `SELECT id FROM leave_allocations WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`,
-    ).get(emp.id, Number(leaveTypeId), toDate, fromDate);
-    if (overlap) throw conflict(`${emp.first_name} already has an allocation for this type in an overlapping period`);
+    assertNoAllocationOverlap(db, { employeeId: emp.id, leaveTypeId: Number(leaveTypeId), fromDate, toDate });
     const id = insertAllocation(db, clock, { employeeId: emp.id, leaveTypeId: Number(leaveTypeId), fromDate, toDate, leaves: n });
     audit(db, 'leave_allocation', id, 'submit', { employee: emp.id });
     return { allocationId: id };
@@ -927,9 +1104,13 @@ export function eligibleForBulk(db, mode, f) {
   const emps = db.prepare(`SELECT e.* FROM employees e WHERE ${where.join(' AND ')} ORDER BY e.employee_number`).all(...args);
   const eligible = [];
   const skipped = [];
+  const policyTypeIds = mode === 'policy'
+    ? db.prepare('SELECT leave_type_id, annual_allocation, annual_allocation_married FROM leave_policy_rows WHERE policy_id = ? AND (annual_allocation > 0 OR annual_allocation_married > 0)').all(Number(f.policyId)).map((r) => Number(r.leave_type_id))
+    : [];
   for (const e of emps) {
     const taken = mode === 'policy'
-      ? db.prepare(`SELECT id FROM leave_policy_assignments WHERE employee_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`).get(e.id, f.toDate, f.fromDate)
+      ? (db.prepare(`SELECT id FROM leave_policy_assignments WHERE employee_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`).get(e.id, f.toDate, f.fromDate)
+        || policyTypeIds.map((tid) => allocationConflict(db, { employeeId: e.id, leaveTypeId: tid, fromDate: f.fromDate, toDate: f.toDate })).find(Boolean))
       : db.prepare(`SELECT id FROM leave_allocations WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`).get(e.id, Number(f.leaveTypeId), f.toDate, f.fromDate);
     if (taken) skipped.push({ id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), reason: 'Already has an allocation for this period' });
     else eligible.push(e);
@@ -990,24 +1171,36 @@ export function bulkCommit(db, clock, f) {
 
 // ---------- ledger and block list ----------
 export function ledgerRows(db, f = {}) {
-  const where = [];
-  const args = [];
-  if (f.employeeId) { where.push('x.employee_id = ?'); args.push(Number(f.employeeId)); }
-  if (f.leaveTypeId) { where.push('x.leave_type_id = ?'); args.push(Number(f.leaveTypeId)); }
-  if (f.type) { where.push('x.transaction_type = ?'); args.push(f.type); }
-  if (f.from) { where.push('x.to_date >= ?'); args.push(f.from); }
-  if (f.to) { where.push('x.from_date <= ?'); args.push(f.to); }
-  return db.prepare(
-    `SELECT * FROM (
-       SELECT l.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name,
-              t.name_en AS type_en, t.name_ar AS type_ar,
-              SUM(l.leaves) OVER (PARTITION BY l.employee_id, l.leave_type_id ORDER BY l.id) AS running_balance
-       FROM leave_ledger l
-       JOIN employees e ON e.id = l.employee_id
-       JOIN leave_types t ON t.id = l.leave_type_id
-     ) x ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-     ORDER BY x.id DESC LIMIT 2000`,
-  ).all(...args);
+  const all = db.prepare(
+    `SELECT l.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name,
+            t.name_en AS type_en, t.name_ar AS type_ar
+     FROM leave_ledger l
+     JOIN employees e ON e.id = l.employee_id
+     JOIN leave_types t ON t.id = l.leave_type_id
+     ORDER BY l.id`,
+  ).all();
+  const allocsByKey = new Map();
+  for (const a of db.prepare('SELECT employee_id, leave_type_id, from_date, to_date FROM leave_allocations ORDER BY from_date, id').all()) {
+    const key = `${a.employee_id}|${a.leave_type_id}`;
+    if (!allocsByKey.has(key)) allocsByKey.set(key, []);
+    allocsByKey.get(key).push(a);
+  }
+  const running = new Map();
+  for (const r of all) {
+    const alloc = allocationForDate(allocsByKey.get(`${r.employee_id}|${r.leave_type_id}`) ?? [], r.from_date);
+    r.period_from = alloc ? alloc.from_date : r.from_date;
+    r.period_to = alloc ? alloc.to_date : r.to_date;
+    const key = `${r.employee_id}|${r.leave_type_id}|${r.period_from}|${r.period_to}`;
+    running.set(key, roundDays((running.get(key) ?? 0) + r.leaves));
+    r.running_balance = running.get(key);
+  }
+  const rows = all.filter((r) =>
+    (!f.employeeId || r.employee_id === Number(f.employeeId)) &&
+    (!f.leaveTypeId || r.leave_type_id === Number(f.leaveTypeId)) &&
+    (!f.type || r.transaction_type === f.type) &&
+    (!f.from || r.to_date >= f.from) &&
+    (!f.to || r.from_date <= f.to));
+  return rows.reverse().slice(0, 2000);
 }
 
 export const blockListService = {

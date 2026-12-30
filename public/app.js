@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic } from './core.js';
+import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic, fmtDateTime, crumbLink, ensureApiToken } from './core.js';
 import { mountIcons } from './icons.js';
 import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments, pageSimpleMaster } from './pages-people.js';
 import { pageAttendance, pageTool, pageMonthly, pageDailyAttendance } from './pages-attendance.js';
@@ -17,14 +17,16 @@ function applyLook() {
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === 'ar' ? 'rtl' : 'ltr';
   document.body.classList.toggle('compact', S.settings.density === 'compact');
-  document.documentElement.style.setProperty('--accent', S.settings.accent || '#2563eb');
   document.documentElement.dataset.theme = S.settings.theme === 'dark' ? 'dark' : S.settings.theme === 'auto' ? 'auto' : 'light';
+  const darkNow = S.settings.theme === 'dark' || (S.settings.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  if (darkNow) document.documentElement.style.removeProperty('--accent');
+  else document.documentElement.style.setProperty('--accent', S.settings.accent || '#2563eb');
 }
 
 function renderShell() {
   applyLook();
-  let rail = true; // icon rail by default; the toggle expands to the labelled sidebar
-  try { rail = localStorage.getItem('att.side') !== 'full'; } catch { /* storage unavailable */ }
+  let rail = window.innerWidth < 1100; // labelled sidebar on wide screens, rail on narrow
+  try { const savedSide = localStorage.getItem('att.side'); if (savedSide) rail = savedSide !== 'full'; } catch { /* storage unavailable */ }
   $('#app').innerHTML = `
     <div class="shell${rail ? ' collapsed' : ''}" id="shell">
       <aside class="side" aria-label="Main">
@@ -71,7 +73,7 @@ async function loadNotifCount() {
 async function showNotifications() {
   const list = await get('/notifications');
   const body = list.length
-    ? `<ul style="list-style:none;padding:0;margin:0">${list.map((n) => `<li class="card" style="margin-bottom:8px;${n.is_read ? 'opacity:.65' : ''}"><div style="font-weight:600">${esc(n.title)}</div><div class="muted small" style="white-space:pre-line">${esc(n.body)}</div><div class="muted small">${esc(n.created_at)}</div></li>`).join('')}</ul>`
+    ? `<ul style="list-style:none;padding:0;margin:0">${list.map((n) => `<li class="card" style="margin-bottom:8px;${n.is_read ? 'opacity:.65' : ''}"><div style="font-weight:600">${esc(n.title)}</div><div class="muted small" style="white-space:pre-line">${esc(n.body)}</div><div class="muted small">${esc(fmtDateTime(n.created_at))}</div></li>`).join('')}</ul>`
     : empty(t('noData'));
   modal(t('notifications'), body, {
     wide: true,
@@ -100,7 +102,7 @@ async function pageSettings(m) {
   const wo = JSON.parse(s.weekly_off || '[0,6]');
   const flag = (name, val, label) => `<label class="check"><input type="checkbox" name="${name}" ${val === '1' ? 'checked' : ''}> ${esc(label)}</label>`;
   const outbox = await get('/outbox');
-  m.innerHTML = head(t('settings'), t('organization')) +
+  m.innerHTML = head(t('settings'), crumbLink(t('settings'), '#/settings')) +
     `<form id="sf" class="grid" style="gap:14px">
       <section class="card"><h2>${esc(t('general'))}</h2><div class="form-grid">
         ${field(t('companyName'), `<input name="companyName" value="${esc(s.company_name)}">`)}
@@ -114,6 +116,7 @@ async function pageSettings(m) {
       <fieldset style="border:none;padding:0;margin-top:12px"><legend class="muted small">${esc(t('weeklyOffs'))}</legend><div class="row">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<label class="check"><input type="checkbox" class="wo" value="${d}" ${wo.includes(d) ? 'checked' : ''}> ${esc(t('weekdayNames').split(',')[d])}</label>`).join('')}</div></fieldset></section>
       <section class="card"><h2>${esc(t('attendanceRules'))}</h2><div class="form-grid">
         ${field(t('backdatedDays'), `<input type="number" min="0" name="attendanceBackdatedDays" value="${esc(s.attendance_backdated_days)}">`)}
+        ${field(t('trackingStartsOn'), `<input type="date" name="attendanceTrackingStart" value="${esc(s.attendance_tracking_start ?? '')}">`)}
         ${flag('attendanceFutureAllowed', s.attendance_future_allowed, t('futureAllowed'))}
       </div></section>
       <section class="card"><h2>${esc(t('leaveRules'))}</h2><div class="form-grid">
@@ -124,10 +127,18 @@ async function pageSettings(m) {
       <div class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button></div>
     </form>
     <section class="card danger-zone" style="margin-top:14px"><h2>${esc(t('databaseSettings'))}</h2>
-      <p class="muted">${esc(t('resetDatabaseWarning'))}</p>
+      <div class="row">
+        <button class="btn" type="button" id="backup-db">${ic('database')} ${esc(t('backupDatabase'))}</button>
+        <label class="btn" for="restore-file">${ic('upload')} ${esc(t('restoreDatabase'))}</label>
+        <input type="file" id="restore-file" accept=".sqlite,.db" hidden>
+        <span class="muted small" id="restore-name"></span>
+        <button class="btn danger" type="button" id="restore-go" disabled>${esc(t('restoreDatabase'))}</button>
+      </div>
+      <p class="muted small">${esc(t('restoreWarning'))}</p>
+      <p class="muted" style="margin-top:14px">${esc(t('resetDatabaseWarning'))}</p>
       <div class="row"><button class="btn danger" type="button" id="reset-db">${esc(t('resetDatabase'))}</button></div>
     </section>
-    <section class="card" style="margin-top:14px"><h2>${esc(t('emailOutbox'))}</h2>${outbox.length ? `<div class="table-wrap" style="border:none"><table><tbody>${outbox.map((o) => `<tr><td class="small num">${esc(String(o.created_at).slice(0, 16).replace('T', ' '))}</td><td>${esc(o.subject)}</td><td class="small">${esc(o.to_address || '—')}</td><td><span class="chip st-warn">${esc(o.status)}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+    <section class="card" style="margin-top:14px"><h2>${esc(t('emailOutbox'))}</h2><p class="muted small">${esc(t('emailNotSent'))}</p>${outbox.length ? `<div class="table-wrap" style="border:none"><table><tbody>${outbox.map((o) => `<tr><td class="small num">${esc(fmtDateTime(o.created_at))}</td><td>${esc(o.subject)}</td><td class="small">${esc(o.to_address || '—')}</td><td><span class="chip st-warn">${esc(o.status === 'Queued' ? t('queuedNotSent') : o.status)}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
   $('#sf').onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
@@ -136,6 +147,7 @@ async function pageSettings(m) {
       employeeSeriesPrefix: v.employeeSeriesPrefix ?? '',
       weeklyOff: $$('.wo', e.target).filter((x) => x.checked).map((x) => Number(x.value)),
       attendanceBackdatedDays: v.attendanceBackdatedDays ?? '',
+      attendanceTrackingStart: v.attendanceTrackingStart ?? '',
       attendanceFutureAllowed: !!v.attendanceFutureAllowed,
       leaveProhibitSelfApproval: !!v.leaveProhibitSelfApproval,
       leaveApproverRequired: !!v.leaveApproverRequired,
@@ -144,10 +156,55 @@ async function pageSettings(m) {
     await saveSettings(body);
     toast(t('savedOk'));
   };
+  let restoreData = null;
+  $('#backup-db').onclick = async () => {
+    try {
+      const token = await ensureApiToken();
+      const res = await fetch('/api/settings/backup', { headers: token ? { 'X-Attendance-Token': token } : {} });
+      if (!res.ok) throw new Error(t('failed'));
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `attendance-backup-${S.meta?.today ?? 'backup'}.sqlite`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 0);
+      toast(t('backupDatabase') + ' ✓');
+    } catch (err) { fail(err); }
+  };
+  $('#restore-file').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    $('#restore-name').textContent = file.name;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    restoreData = btoa(bin);
+    $('#restore-go').disabled = false;
+  };
+  $('#restore-go').onclick = () => modal(t('restoreDatabase'), `
+    <p>${esc(t('restoreWarning'))}</p>
+    <label class="field"><span>${esc(t('typeToConfirmRestore'))}</span><input id="restore-confirm" autocomplete="off" autocapitalize="characters" placeholder="RESTORE"></label>
+    <div class="row" style="margin-top:12px"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn danger" id="restore-confirm-go" disabled>${esc(t('restoreDatabase'))}</button></div>`, {
+    onMount: (ov, close) => {
+      const input = $('#restore-confirm', ov);
+      const go = $('#restore-confirm-go', ov);
+      input.addEventListener('input', () => { go.disabled = input.value.trim() !== 'RESTORE'; });
+      go.onclick = async () => {
+        go.disabled = true;
+        try {
+          await post('/settings/restore', { dataBase64: restoreData, confirmation: input.value.trim() });
+          close();
+          toast(t('databaseRestored') + ' ✓');
+          location.reload();
+        } catch (err) { fail(err); go.disabled = false; }
+      };
+      input.focus();
+    },
+  });
   $('#reset-db').onclick = () => modal(t('resetDatabase'), `
     <p>${esc(t('resetDatabaseWarning'))}</p>
     <label class="field"><span>${esc(t('typeToConfirmReset'))}</span><input id="reset-confirm" autocomplete="off" autocapitalize="characters" placeholder="DELETE"></label>
-    <div class="row" style="margin-top:12px"><button class="btn danger" id="reset-go" disabled>${esc(t('resetDatabaseGo'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div>`, {
+    <div class="row" style="margin-top:12px"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn danger" id="reset-go" disabled>${esc(t('resetDatabaseGo'))}</button></div>`, {
     onMount: (ov, close) => {
       const input = $('#reset-confirm', ov);
       const go = $('#reset-go', ov);

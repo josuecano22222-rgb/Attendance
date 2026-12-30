@@ -51,7 +51,7 @@ describe('exports: formats and customizable header/footer', () => {
   });
 
   test('HTTP: CSV, Excel and PDF exports honour header/footer customization', async () => {
-    const { server } = createServer({ dbFile: ':memory:' });
+    const { server, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const getBuf = async (path) => {
@@ -59,10 +59,10 @@ describe('exports: formats and customizable header/footer', () => {
       return { status: res.status, buf: Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') };
     };
     try {
-      const created = await fetch(base + '/api/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nameEn: 'Ops' }) });
+      const created = await fetch(base + '/api/departments', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken }, body: JSON.stringify({ nameEn: 'Ops' }) });
       const dept = await created.json();
       await fetch(base + '/api/employees', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken },
         body: JSON.stringify({ firstName: 'Ada', lastName: 'Lovelace', departmentId: dept.id, joiningDate: '2025-01-01' }),
       });
 
@@ -140,13 +140,13 @@ describe('exports: formats and customizable header/footer', () => {
   });
 
   test('HTTP: generic table export (visible/selected rows) to Excel with footer', async () => {
-    const { server } = createServer({ dbFile: ':memory:' });
+    const { server, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     try {
       const res = await fetch(base + '/api/export/table', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken },
         body: JSON.stringify({
           format: 'xlsx', line1: 'My Header', line2: 'My Table', footer: 'My Footer',
           columns: ['Code', 'Meaning'], rows: [['P', 'Present'], ['A', 'Absent']],
@@ -163,7 +163,7 @@ describe('exports: formats and customizable header/footer', () => {
       assert.ok(footerFound, 'custom footer text is written below the table');
 
       const refused = await fetch(base + '/api/export/table', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken },
         body: JSON.stringify({ format: 'xlsx', columns: [], rows: [] }),
       });
       assert.equal(refused.status, 400);
@@ -174,11 +174,12 @@ describe('exports: formats and customizable header/footer', () => {
 
   test('HTTP: monthly attendance export follows the S.pdf register layout', async () => {
     const srv = createServer({ dbFile: ':memory:' });
+    const attendanceToken = srv.attendanceToken;
     await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${srv.server.address().port}`;
     try {
       const post = async (path, body) => {
-        const res = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const res = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken }, body: JSON.stringify(body) });
         return { status: res.status, json: await res.json() };
       };
       const dept = (await post('/api/departments', { nameEn: 'Ops' })).json;
@@ -187,7 +188,7 @@ describe('exports: formats and customizable header/footer', () => {
       const meta = await (await fetch(base + '/api/meta')).json();
       const today = meta.today;
       const markRes = await fetch(base + '/api/attendance', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken },
         body: JSON.stringify({ employeeId: emp.id, date: today, status: 'P', confirm: true }),
       });
       assert.equal(markRes.status, 200);

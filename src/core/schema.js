@@ -235,6 +235,7 @@ INSERT INTO settings (key, value) VALUES
   ('employee_series_prefix', 'EMP-'),
   ('employee_series_next', '1'),
   ('attendance_backdated_days', '31'),
+  ('attendance_tracking_start', ''),
   ('attendance_future_allowed', '0'),
   ('leave_prohibit_self_approval', '1'),
   ('leave_backdated_days', ''),

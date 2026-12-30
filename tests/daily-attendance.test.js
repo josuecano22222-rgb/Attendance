@@ -23,7 +23,7 @@ describe('daily attendance tracking', () => {
     assert.equal(byId[e1.id].presentThisMonth, 2, 'P + L both count as present this month');
     assert.equal(byId[e2.id].state, 'missing');
     assert.equal(byId[e2.id].code, null);
-    assert.deepEqual(d.summary, { active: 3, recorded: 1, present: 1, off: 0, missing: 2 });
+    assert.deepEqual(d.summary, { active: 3, recorded: 1, present: 1, off: 0, before: 0, missing: 2 });
 
     const sat = att.dailyStatus(c.db, c.clock, '2027-03-13');
     assert.equal(sat.weeklyOff, true);
@@ -101,13 +101,13 @@ describe('daily attendance tracking', () => {
   });
 
   test('HTTP: daily status, missing alerts and the profile attendance summary', async () => {
-    const { server } = createServer({ dbFile: ':memory:' });
+    const { server, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const req = async (method, path, body) => {
       const res = await fetch(base + path, {
         method,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
+        headers: body ? { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken } : (method === 'GET' ? {} : { 'X-Attendance-Token': attendanceToken, 'Content-Type': 'application/json' }),
         body: body ? JSON.stringify(body) : undefined,
       });
       const text = await res.text();

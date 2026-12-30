@@ -170,6 +170,9 @@ export const peopleService = {
     return transaction(db, () => {
       const cur = db.prepare('SELECT * FROM employees WHERE id = ?').get(Number(id));
       if (!cur) throw notFound('Employee not found');
+      if (raw?.employeeNumber != null && String(raw.employeeNumber).trim() !== '' && String(raw.employeeNumber).trim() !== cur.employee_number) {
+        throw bad('Employee ID cannot be changed');
+      }
       const v = validateEmployee(db, { fullNameAr: cur.full_name_ar, ...raw, employeeNumber: cur.employee_number }, cur.id);
       const cycle = (mgr) => {
         let c = mgr;

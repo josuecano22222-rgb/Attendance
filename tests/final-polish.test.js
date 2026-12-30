@@ -37,11 +37,11 @@ describe('database migration to the ten codes', () => {
 
 describe('http api', () => {
   test('meta, bulk update, codes, masters, policy delete, notifications and exports', async () => {
-    const { server, ctx } = createServer({ dbFile: ':memory:' });
+    const { server, ctx, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const req = async (method, path, body) => {
-      const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+      const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken } : (method === 'GET' ? {} : { 'X-Attendance-Token': attendanceToken, 'Content-Type': 'application/json' }), body: body ? JSON.stringify(body) : undefined });
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch { /* csv / html */ }

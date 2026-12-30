@@ -139,11 +139,11 @@ describe('leave type audience: employees, departments, marital status', () => {
 
 describe('leave type audience over http', () => {
   test('create/list round-trip carries employee_ids, department_ids and eligibility', async () => {
-    const { server } = createServer({ dbFile: ':memory:' });
+    const { server, attendanceToken } = createServer({ dbFile: ':memory:' });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const req = async (method, path, body) => {
-      const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+      const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json', 'X-Attendance-Token': attendanceToken } : (method === 'GET' ? {} : { 'X-Attendance-Token': attendanceToken, 'Content-Type': 'application/json' }), body: body ? JSON.stringify(body) : undefined });
       return { status: res.status, json: await res.json().catch(() => null) };
     };
     try {

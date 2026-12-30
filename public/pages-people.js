@@ -1,5 +1,5 @@
 import { catalogue, attInfo } from './statuses.js';
-import { S, $, $$, t, esc, num, fmtDate, pick, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay, confirmAction, cappedNotice, crumbLink, sourceText, txText, activityText, fmtDateTime } from './core.js';
 
 // ---------- dashboard ----------
 export async function pageDashboard(m) {
@@ -7,14 +7,14 @@ export async function pageDashboard(m) {
   const c = d.cards;
   const day = (s) => `#/attendance?from=${d.today}&to=${d.today}&status=${encodeURIComponent(s)}`;
   const cards = [
-    ['presentToday', c.presentToday, `#/attendance?from=${d.today}&to=${d.today}`, 'st-present'],
+    ['presentToday', c.presentToday, `#/attendance?from=${d.today}&to=${d.today}&codes=P,L,TA,TC`, 'st-present'],
     ['absentToday', c.absentToday, day('A'), 'st-absent'],
-    ['halfDayToday', c.halfDayToday, `#/attendance?from=${d.today}&to=${d.today}`, 'st-half'],
-    ['onLeaveToday', c.onLeaveToday, '#/leave', 'st-leave'],
+    ['halfDayToday', c.halfDayToday, `#/attendance?from=${d.today}&to=${d.today}&codes=HA,HP`, 'st-half'],
+    ['onLeaveToday', c.onLeaveToday, `#/attendance?from=${d.today}&to=${d.today}&codes=LV`, 'st-leave'],
     ['onLeaveThisMonth', c.onLeaveThisMonth, '#/leave', 'st-leave'],
     ['unmarkedToday', c.unmarkedToday, `#/attendance-tool?date=${d.today}`, ''],
     ['pendingLeaveRequests', c.pendingLeaveRequests, '#/leave', 'st-warn'],
-    ['lateToday', c.lateToday, `#/attendance?from=${d.today}&to=${d.today}`, ''],
+    ['lateToday', c.lateToday, `#/attendance?from=${d.today}&to=${d.today}&late=1`, ''],
   ];
   // Trend segments follow the status catalogue order and colours.
   const order = catalogue().map((x) => x.code);
@@ -32,10 +32,10 @@ export async function pageDashboard(m) {
   const setup = !S.meta.hasData ? `<div class="card" style="margin-bottom:14px"><h2>${esc(t('setupGuide'))}</h2>
     <div class="checklist">${['setupStep1', 'setupStep2', 'setupStep4', 'setupStep5', 'setupStep6'].map((k) => `<label><input type="checkbox" disabled> ${esc(t(k))}</label>`).join('')}</div>
     <div class="row" style="margin-top:12px"><button class="btn primary" id="demo">${esc(t('loadDemo'))}</button><a class="btn" href="#/settings">${esc(t('settings'))}</a></div></div>` : '';
-  m.innerHTML = head(t('dashboard'), `${S.settings.company_name ?? ''} · ${d.today}`) + setup +
+  m.innerHTML = head(t('dashboard'), `${S.settings.company_name ?? ''} · ${fmtDate(d.today)}`) + setup +
     `<div class="grid cards" style="margin-bottom:14px">${cards.map(([k, v, href, cls]) => `<a class="card clickable kpi" href="${href}" style="color:inherit"><div class="label">${esc(t(k))}</div><div class="value ${cls}">${num(v)}</div></a>`).join('')}</div>
     <div class="grid cols-2">
-      <div class="card"><h2>${esc(t('trend14'))}</h2><div class="bars">${bars}</div>
+      <div class="card"><h2>${esc(t('trend14'))}</h2><div class="bars">${d.trend.every((r) => totalOf(r) === 0) ? `<div class="muted" style="padding:8px 0">${esc(t('noData'))}</div>` : bars}</div>
         <div class="legend">${order.map((s) => `<span title="${esc(attInfo(s)?.hint ?? '')}"><i style="background:${colors[s]}"></i><b>${esc(s)}</b> ${esc(statusText(s))}</span>`).join('')}</div></div>
       <div class="card"><h2>${esc(t('leaveByType'))}</h2>${d.byType.length ? d.byType.map((r) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(pick(r.name_en, r.name_ar))}</span><span class="num">${num(r.n)}</span></div><div class="hbar"><div style="width:${(r.n / maxType) * 100}%;background:${esc(r.color)}"></div></div></div>`).join('') : `<div class="muted">${esc(t('noData'))}</div>`}</div>
     </div>`;
@@ -67,7 +67,7 @@ export async function pageEmployees(m, q) {
   const since30 = addDay(S.meta.today, -29);
   const metrics = [
     ['users', t('totalEmployees'), all.total],
-    ['check', t('activeEmployees'), all.rows.filter((e) => e.status === 'Active').length],
+    ['check', t('activeEmployees'), all.rows.filter((e) => ['Active', 'On Notice'].includes(e.status)).length],
     ['ban', t('inactiveEmployees'), all.rows.filter((e) => e.status === 'Inactive').length],
     ['clock-check', t('onLeaveToday'), dash?.cards?.onLeaveToday ?? 0],
     ['user-plus', t('recentlyAdded'), all.rows.filter((e) => e.created_at && e.created_at.slice(0, 10) >= since30).length],
@@ -118,12 +118,12 @@ export async function pageEmployees(m, q) {
       <td data-label="${esc(t('branch'))}">${esc(pick(e.branch_en ?? '', e.branch_ar))}</td>
       <td data-label="${esc(t('contactInfo'))}">${e.phone ? esc(e.phone) : (e.email ? esc(e.email) : '<span class="muted">—</span>')}${e.phone && e.email ? `<div class="muted small">${esc(e.email)}</div>` : ''}</td>
     </tr>`).join('');
-  m.innerHTML = head(t('employees'), `${t('organization')} / ${t('employees')}`, `${exportLink('employees', f)}<button class="btn primary" id="new-emp">${ic('user-plus')} ${esc(t('newEmployee'))}</button>`, t('employeesSubtitle')) +
+  m.innerHTML = head(t('employees'), crumbLink(t('organization'), '#/employees'), `${exportLink('employees', f)}<button class="btn primary" id="new-emp">${ic('user-plus')} ${esc(t('newEmployee'))}</button>`, t('employeesSubtitle')) +
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
-    `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>` +
-    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('designation'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('branch'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : all.total ? empty(t('noMatchingEmployees'), '', `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
+    `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
+    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('designation'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('branch'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : all.total ? empty(t('noMatchingEmployees'), t('filteredEmptyHint'), `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
       : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`));
   const go = (patch = {}) => {
     const nf = {
@@ -156,7 +156,8 @@ function deptCombo(currentId) {
   const d = currentId ? S.meta.departments.find((x) => x.id === currentId) : null;
   return `<div class="combo" data-combo>
     <label class="field"><span>${esc(t('department'))}</span>
-    <input type="text" class="combo-input" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="dept-list" value="${esc(d ? deptName(d) : '')}"></label>
+    <input type="text" class="combo-input" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="dept-list" placeholder="${esc(t('deptSearchHint'))}" value="${esc(d ? deptName(d) : '')}"><span class="combo-chev" aria-hidden="true">${ic('chevron-down')}</span></label>
+    <span class="small muted">${esc(t('deptSearchHint'))}</span>
     <input type="hidden" name="departmentId" value="${esc(currentId ?? '')}">
     <div class="combo-list" id="dept-list" role="listbox" hidden></div></div>`;
 }
@@ -203,7 +204,7 @@ function createDepartmentInline(name, done) {
     ${field(t('parentDepartment'), `<select name="parentId">${opts(parents, 'id', deptName, '', '—')}</select>`)}
     ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name} (${r.employee_number})`, '', '—')}</select>`)}
     <label class="check"><input type="checkbox" name="isGroup"> ${esc(t('isGroup'))}</label>
-    <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('create'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+    <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('create'))}</button></div></form>`;
   modal(`${t('create')}: ${t('departments')}`, html, {
     onMount: (ov, close) => {
       $('#mini-dept', ov).onsubmit = async (e) => {
@@ -233,12 +234,13 @@ export function employeeForm(emp = null) {
       ${field(t('middleName'), `<input name="middleName" value="${esc(e.middle_name ?? '')}">`)}
       ${field(t('lastName'), `<input name="lastName" value="${esc(e.last_name ?? '')}">`)}
       ${field(t('familyName'), `<input name="familyName" value="${esc(e.family_name ?? '')}">`)}
+      ${field(t('fullNameAr'), `<input name="fullNameAr" dir="rtl" lang="ar" value="${esc(e.full_name_ar ?? '')}"><span class="small muted">${esc(t('fullNameArHint'))}</span>`)}
       ${field(t('maritalStatus'), `<select name="maritalStatus">${opts([{ v: '', l: '—' }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, e.marital_status ?? '')}</select>`)}
       ${field(t('email'), `<input type="email" name="email" value="${esc(e.email ?? '')}">`)}
       ${field(t('phone'), `<input name="phone" value="${esc(e.phone ?? '')}">`)}
     </div></fieldset>
     <fieldset class="fset"><legend>${esc(t('employmentInfo'))}</legend><div class="form-grid">
-      ${field(t('employeeId'), `<input name="employeeNumber" value="${esc(e.employee_number ?? '')}" placeholder="${esc(t('autoNumber'))}">`)}
+      ${field(t('employeeId'), `<input name="employeeNumber" value="${esc(e.employee_number ?? '')}" placeholder="${esc(t('autoNumber'))}"${emp ? ' readonly' : ''}>`)}
       ${field(t('status'), `<select name="status">${opts(['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'].map((s) => ({ v: s, l: statusText(s) })), 'v', (r) => r.l, e.status ?? 'Active')}</select>`)}
       ${deptCombo(e.department_id)}
       ${field(t('branch'), `<select name="branchId">${opts(m.branches, 'id', (r) => pick(r.name_en, r.name_ar), e.branch_id, '—')}</select>`)}
@@ -254,7 +256,7 @@ export function employeeForm(emp = null) {
   let dirty = false;
   modal(emp ? `${t('edit')}: ${empName(e)}` : t('newEmployee'), html, {
     wide: true,
-    confirmDiscard: () => !dirty || confirm(t('unsavedChanges')),
+    confirmDiscard: async () => !dirty || confirmAction(t('unsavedChanges')),
     onMount: (ov, close) => {
       mountCombo(ov);
       const form = $('#emp-form', ov);
@@ -268,6 +270,7 @@ export function employeeForm(emp = null) {
         const body = formValues(ev.target);
         for (const k of ['reportsToId', 'leaveApproverId', 'branchId', 'designationId', 'departmentId']) body[k] = body[k] ? Number(body[k]) : null;
         if (!body.employeeNumber) delete body.employeeNumber;
+        if (!String(body.fullNameAr ?? '').trim()) delete body.fullNameAr;
         try {
           if (emp) await put(`/employees/${e.id}`, body); else await post('/employees', body);
           S.meta = await get('/meta');
@@ -299,7 +302,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     [t('presentDays'), attSum.present], [t('workingDays'), attSum.workingDays], [t('missingDays'), attSum.missingDays],
     [t('leaveDaysTaken'), (attSum.byCode.LV ?? 0) + (attSum.byCode.HP ?? 0)],
   ].map(([k, v]) => `<div><div class="muted small">${esc(k)}</div><div class="num" style="font-size:18px;font-weight:700">${num(v)}</div></div>`).join('')}</div>
-  <div class="small muted" style="margin-top:8px">${esc(attSum.from)} → ${esc(attSum.to)}${otherCodes ? ` · ${esc(otherCodes)}` : ''}</div></div>`;
+  <div class="small muted" style="margin-top:8px">${esc(fmtDate(attSum.from))} → ${esc(fmtDate(attSum.to))}${otherCodes ? ` · ${esc(otherCodes)}` : ''}</div></div>`;
   const body = {
     overview: `<div class="grid cols-2">
       <section class="card"><h2>${esc(t('personalInfo'))}</h2><div class="form-grid">${[
@@ -321,13 +324,13 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
         [t('deviceId'), esc(e.device_id)],
       ].map(([k, v]) => kv(k, v)).join('')}</div></section>
     </div>` + attSummaryCard,
-    attendance: attSummaryCard + (p.attendance.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('status'))}</th><th>${esc(t('source'))}</th><th>${esc(t('notes'))}</th></tr></thead><tbody>${p.attendance.map((a) => `<tr><td class="num">${fmtDate(a.att_date)}</td><td>${chip(a.status)}${a.remaining_half_status ? ' → ' + chip(a.remaining_half_status) : ''}</td><td>${esc(a.source)}</td><td>${esc(a.notes)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))),
+    attendance: attSummaryCard + (p.attendance.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('status'))}</th><th>${esc(t('source'))}</th><th>${esc(t('notes'))}</th></tr></thead><tbody>${p.attendance.map((a) => `<tr><td class="num">${fmtDate(a.att_date)}</td><td>${chip(a.status)}${a.remaining_half_status ? ' → ' + chip(a.remaining_half_status) : ''}</td><td>${esc(sourceText(a.source))}</td><td>${esc(a.notes)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))),
     leave: `<div class="table-wrap"><table><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('balance'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>${p.leaveSummary.map((r) => `<tr><td><span class="swatch" style="background:${esc(r.color)}"></span>${esc(pick(r.nameEn, r.nameAr))}</td><td class="num">${num(r.total)}</td><td class="num">${num(r.used)}</td><td class="num">${num(r.expired)}</td><td class="num">${num(r.pending)}</td><td class="num">${num(r.balance)}</td><td class="num">${num(r.available)}</td></tr>`).join('')}</tbody></table></div>`,
     ledger: ledgerTable(p.ledger),
-    activity: p.activity.length ? `<div class="table-wrap"><table><tbody>${p.activity.map((a) => `<tr><td class="num">${esc(String(a.at).replace('T', ' ').slice(0, 19))}</td><td>${esc(a.action)}</td><td class="small muted">${esc(a.detail)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noActivity')),
+    activity: p.activity.length ? `<div class="table-wrap"><table><tbody>${p.activity.map((a) => `<tr><td class="num">${esc(fmtDateTime(a.at))}</td><td>${activityText(a.action, a.detail)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noActivity')),
   };
   const subLine = [desig ? pick(desig.name_en, desig.name_ar) : '', dept ? deptName(dept) : ''].filter(Boolean).join(' · ');
-  m.innerHTML = `<div class="crumbs">${esc(t('employees'))} · ${esc(e.employee_number)}</div>
+  m.innerHTML = `<div class="crumbs">${crumbLink(t('employees'), '#/employees')} · ${esc(e.employee_number)}</div>
     <div class="card prof-head">
       ${avatarOf(e, 'av-64')}
       <div class="prof-id">
@@ -348,7 +351,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
   $('#edit-emp').onclick = () => employeeForm(e);
   $('#apply-leave').onclick = () => { location.hash = `#/leave/new?employeeId=${e.id}`; };
   $('#del-emp').onclick = async () => {
-    if (!confirm(t('confirmDelete'))) return;
+    if (!(await confirmAction(`${t('delete')} ${empName(e)} (${esc(e.employee_number)})? ${t('cannotUndo')}`))) return;
     try { await del(`/employees/${e.id}`); toast(t('delete') + ' ✓'); location.hash = '#/employees'; }
     catch (err) { modal(t('deleteBlocked'), `<div class="notice warn">${esc(err.message)}</div><p class="small muted">${esc(t('suggestInactive'))}</p>`, { footer: `<button class="btn" data-close>${esc(t('close'))}</button>` }); }
   };
@@ -356,15 +359,15 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
 
 export function ledgerTable(rows) {
   if (!rows.length) return empty(t('noData'));
-  return `<div class="table-wrap"><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${esc(r.employee_name ?? '')}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(String(r.transaction_type).replace(/_/g, ' '))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
+  return `<div class="table-wrap" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
+  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${esc(r.employee_name ?? '')}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
 // ---------- organisation ----------
 export async function pageDepartments(m) {
   const deps = S.meta.departments;
-  m.innerHTML = head(t('departments'), t('organization')) +
+  m.innerHTML = head(t('departments'), crumbLink(t('organization'), '#/employees')) +
     `<div class="grid cols-2"><section class="card"><h2>${esc(t('departments'))}</h2>${deps.length ? `<div class="table-wrap" style="border:none" data-api="/departments"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('parentDepartment'))}</th><th>${esc(t('headOfDepartment'))}</th><th></th></tr></thead><tbody>${deps.map((d) => `<tr data-id="${d.id}"><td>${d.is_group ? '<strong>' : ''}${esc(d.name_en)}${d.is_group ? '</strong>' : ''}</td><td dir="rtl">${esc(d.name_ar)}</td><td>${esc(d.parent_en ?? '')}</td><td>${esc(d.head_name ?? '')}</td><td class="actions"><button class="btn sm" data-de="${d.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dd="${d.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
     <form class="card form-grid" id="df" style="align-content:start">
       ${field(t('nameEn'), `<input name="nameEn" required>`, true)}
@@ -390,7 +393,7 @@ export async function pageDepartments(m) {
       ${field(t('parentDepartment'), `<select name="parentId">${opts(deps.filter((x) => x.is_group && x.id !== d.id), 'id', deptName, d.parent_id ?? '', '—')}</select>`)}
       ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, d.head_employee_id ?? '', '—')}</select>`)}
       <label class="check"><input type="checkbox" name="isGroup" ${d.is_group ? 'checked' : ''}> ${esc(t('isGroup'))}</label>
-      <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+      <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
     modal(`${t('edit')}: ${d.name_en}`, html, { onMount: (ov, close) => {
       $('#efd', ov).onsubmit = async (e) => {
         e.preventDefault();
@@ -402,15 +405,15 @@ export async function pageDepartments(m) {
       };
     }});
   }; });
-  $$('[data-dd]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/departments/${b.dataset.dd}`); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
+  $$('[data-dd]', m).forEach((b) => { b.onclick = async () => { const d = deps.find((x) => String(x.id) === b.dataset.dd); if (!(await confirmAction(`${t('delete')} ${d ? d.name_en : ''}? ${t('cannotUndo')}`))) return; try { await del(`/departments/${b.dataset.dd}`); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
 }
 
 export function pageSimpleMaster(kind) {
   return async (m) => {
     const rows = kind === 'branches' ? S.meta.branches : S.meta.designations;
     const label = t(kind);
-    m.innerHTML = head(label, t('organization')) +
-      `<div class="grid cols-2"><section class="card"><h2>${esc(label)}</h2>${rows.length ? `<ul style="list-style:none;padding:0;margin:0">${rows.map((r) => `<li class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>${esc(r.name_en)}</span><span dir="rtl" class="muted">${esc(r.name_ar)}</span><span class="row"><button class="btn sm" data-me="${r.id}">${esc(t('edit'))}</button><button class="btn sm danger" data-md="${r.id}">${esc(t('delete'))}</button></span></li>`).join('')}</ul>` : empty(t('noData'))}</section>
+    m.innerHTML = head(label, crumbLink(t('organization'), '#/employees')) +
+      `<div class="grid cols-2"><section class="card"><h2>${esc(label)}</h2>${rows.length ? `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr data-id="${r.id}"><td>${esc(r.name_en)}</td><td dir="rtl">${esc(r.name_ar)}</td><td class="actions"><button class="btn sm" data-me="${r.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-md="${r.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
       <form class="card form-grid" id="mf2" style="align-content:start">${field(t('nameEn'), `<input name="nameEn" required>`, true)}${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}<div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('add'))}</button></div></form></div>`;
     $('#mf2').onsubmit = async (e) => {
       e.preventDefault();
@@ -422,7 +425,7 @@ export function pageSimpleMaster(kind) {
       const html = `<form id="mfe" class="form-grid">
         ${field(t('nameEn'), `<input name="nameEn" required value="${esc(r.name_en)}">`, true)}
         ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(r.name_ar)}">`)}
-        <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`;
+        <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
       modal(`${t('edit')}: ${r.name_en}`, html, { onMount: (ov, close) => {
         $('#mfe', ov).onsubmit = async (e) => {
           e.preventDefault();
@@ -430,6 +433,6 @@ export function pageSimpleMaster(kind) {
         };
       }});
     }; });
-    $$('[data-md]', m).forEach((b) => { b.onclick = async () => { if (!confirm(t('confirmDelete'))) return; try { await del(`/${kind}/${b.dataset.md}`); S.meta = await get('/meta'); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
+    $$('[data-md]', m).forEach((b) => { b.onclick = async () => { const r = rows.find((x) => String(x.id) === b.dataset.md); if (!(await confirmAction(`${t('delete')} ${r ? r.name_en : ''}? ${t('cannotUndo')}`))) return; try { await del(`/${kind}/${b.dataset.md}`); S.meta = await get('/meta'); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
   };
 }

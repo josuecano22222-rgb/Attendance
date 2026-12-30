@@ -2,7 +2,7 @@
 // row and bulk selection, CSV export, and view / edit / delete actions.
 // A table opts in by sitting in a .table-wrap. Tables with a checkbox of their own are left alone.
 // Wrappers may declare data-api="/employees" (enables delete and bulk edit) and rows data-id="12".
-import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic } from './core.js';
+import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic, confirmAction, ensureApiToken } from './core.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'];
@@ -37,7 +37,9 @@ class TableTool {
     // Tables without a real id still get selection and export; they never reach the API (no data-api).
     if (!this.api) this.rows.forEach((tr, i) => { if (rowIdOf(tr) === null) tr.dataset.id = `row-${i}`; });
     this.hasIds = this.rows.some((tr) => rowIdOf(tr) !== null);
-    this.offset = this.hasIds ? 1 : 0;
+    this.hasSelection = !!this.api; // selection checkboxes only where a bulk action exists (D41)
+    this.offset = this.hasSelection ? 1 : 0;
+    this.pageActions = rows.some((tr) => tr.querySelector('td.actions') || tr.querySelector('[data-et],[data-dt],[data-de],[data-dd],[data-bd],[data-me],[data-md],[data-sub],[data-rename],[data-delp],[data-cancel],[data-daily-edit],[data-daily-mark],[data-act]'));
     this.key = `tt:${location.hash.split('?')[0]}|${index}|${this.labels.join('|').slice(0, 120)}`;
     const saved = this.load();
     this.state = { q: '', sort: null, page: 0, size: saved.size ?? 25, hidden: new Set(saved.hidden ?? []), selected: new Set(), last: null };
@@ -50,7 +52,7 @@ class TableTool {
   init() {
     const { table, headRow, rows } = this;
     // selection column
-    if (this.hasIds) {
+    if (this.hasSelection) {
       const th = document.createElement('th');
       th.className = 'tt-c tt-select';
       th.innerHTML = `<input type="checkbox" class="tt-all" aria-label="${esc(t('selectAll'))}">`;
@@ -63,7 +65,8 @@ class TableTool {
         tr.insertBefore(td, tr.firstChild);
       });
     }
-    // actions column
+    // actions column — only when the page did not declare its own (D09)
+    if (!this.pageActions && !wrap.hasAttribute('data-tt-actions')) {
     const ath = document.createElement('th');
     ath.className = 'tt-c tt-act';
     ath.setAttribute('aria-label', t('actions') || '');
@@ -77,6 +80,7 @@ class TableTool {
         (this.api && id !== null ? ` <button type="button" class="btn sm icon-only danger" data-tt="delete" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}" data-tip-pos="top">${ic('trash')}</button>` : '');
       tr.appendChild(td);
     });
+    }
     // sortable headers
     [...headRow.cells].forEach((th, i) => {
       if (th.classList.contains('tt-c')) return;
@@ -96,7 +100,7 @@ class TableTool {
           <div class="tt-colmenu-foot"><button type="button" class="btn sm ghost" data-colact="show-all">${esc(t('showAllColumns'))}</button><button type="button" class="btn sm ghost" data-colact="reset">${esc(t('defaultColumns'))}</button></div>
         </div>
       </details>
-      <button type="button" class="btn sm icon-only" data-tt="export" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}">${ic('download')}</button>`;
+      ${this.wrap.hasAttribute('data-tt-noexport') ? '' : `<button type="button" class="btn sm icon-only" data-tt="export" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}">${ic('download')}</button>`}`;
     const sel = document.createElement('div');
     sel.className = 'tt-sel';
     sel.hidden = true;
@@ -168,7 +172,7 @@ class TableTool {
       const h = colsDetails.querySelector('.tt-colmenu').getBoundingClientRect().height;
       colsDetails.classList.toggle('up', r.bottom + h + 12 > window.innerHeight && r.top - h - 12 > 0);
     });
-    bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportTable(this.visibleRows()));
+    bar.querySelector('[data-tt="export"]')?.addEventListener('click', () => this.exportTable(this.visibleRows()));
     pager.querySelector('.tt-size').addEventListener('change', (e) => { this.state.size = Number(e.target.value); this.state.page = 0; this.save(); this.render(); });
     pager.querySelector('[data-tt="prev"]').addEventListener('click', () => { this.state.page = Math.max(0, this.state.page - 1); this.render(); });
     pager.querySelector('[data-tt="next"]').addEventListener('click', () => { this.state.page += 1; this.render(); });
@@ -306,7 +310,9 @@ class TableTool {
 
   async deleteOne(id) {
     if (!this.api || id === null) return;
-    if (!confirm(t('confirmDelete'))) return;
+    const tr = this.rows.find((r) => String(this.idOf(r)) === String(id));
+    const name = tr ? (cellText(tr.cells[this.offset]) || String(id)) : String(id);
+    if (!(await confirmAction(`${t('delete')} “${name}”? ${t('cannotUndo')}`))) return;
     try {
       await del(`${this.api}/${id}`);
       toast(`${t('deleted')} ✓`);
@@ -317,7 +323,8 @@ class TableTool {
   async bulkDelete() {
     const list = this.selectedRows();
     if (!list.length) return;
-    if (!confirm(t('confirmDelete'))) return;
+    const names = list.slice(0, 3).map((tr) => cellText(tr.cells[this.offset]) || String(this.idOf(tr)));
+    if (!(await confirmAction(`${t('delete')} ${list.length} ${t('selected')}: ${names.join(', ')}${list.length > 3 ? '…' : ''}? ${t('cannotUndo')}`))) return;
     const failed = [];
     let ok = 0;
     for (const tr of list) {
@@ -383,7 +390,7 @@ class TableTool {
       title2: t(base) !== base ? t(base) : base,
       onExport: async (o) => {
         if (o.format === 'csv') {
-          const esc2 = (v) => { const s = String(v ?? '').replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
+          const esc2 = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; s = s.replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
           const lines = [];
           if (o.line1) lines.push(esc2(o.line1));
           const l2 = [o.line2, o.showDate ? stamp : ''].filter(Boolean).join(' · ');
@@ -395,9 +402,10 @@ class TableTool {
           saveBlob(new Blob([String.fromCharCode(0xFEFF) + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), `${base}-${stamp}.csv`);
           return;
         }
+        const token = await ensureApiToken();
         const res = await fetch('/api/export/table', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Attendance-Token': token } : {}) },
           body: JSON.stringify({ ...o, columns: labels, rows }),
         });
         if (!res.ok) {
