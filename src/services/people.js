@@ -21,7 +21,19 @@ function exists(db, table, id, label) {
 }
 
 export function fullName(e) {
-  return [e.title, e.first_name, e.middle_name, e.last_name].filter(Boolean).join(' ');
+  return [e.first_name, e.middle_name, e.last_name, e.family_name]
+    .map((p) => String(p ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Primary employee identifier everywhere: the Title (epithet/byname, اللقب) first,
+ *  then the secondary full name (first/middle/last/family). */
+export function employeeLabel(e) {
+  if (!e) return '';
+  const title = String(e.title ?? '').trim();
+  const name = String(e.full_name ?? fullName(e) ?? '').trim();
+  return title && name && name !== title ? `${title} \u00b7 ${name}` : (name || title);
 }
 
 function validateEmployee(db, raw, selfId = null) {
@@ -36,8 +48,6 @@ function validateEmployee(db, raw, selfId = null) {
     maritalStatus: raw.maritalStatus == null ? '' : text(raw.maritalStatus, 20),
     status: raw.status ?? 'Active',
     departmentId: refId(raw.departmentId),
-    branchId: refId(raw.branchId),
-    designationId: refId(raw.designationId),
     reportsToId: refId(raw.reportsToId),
     leaveApproverId: refId(raw.leaveApproverId),
     joiningDate: raw.joiningDate,
@@ -56,15 +66,13 @@ function validateEmployee(db, raw, selfId = null) {
   if (selfId && v.reportsToId === selfId) throw bad('An employee cannot report to themselves');
   if (selfId && v.leaveApproverId === selfId) throw bad('An employee cannot be their own leave approver');
   exists(db, 'departments', v.departmentId, 'Department');
-  exists(db, 'branches', v.branchId, 'Branch');
-  exists(db, 'designations', v.designationId, 'Designation');
   exists(db, 'employees', v.reportsToId, 'Manager');
   exists(db, 'employees', v.leaveApproverId, 'Leave approver');
   return v;
 }
 
 function searchKey(v, number) {
-  return normalizeSearch([number, v.firstName, v.middleName, v.lastName, v.familyName, v.fullNameAr, v.maritalStatus, v.email, v.phone, v.deviceId].join(' '));
+  return normalizeSearch([number, v.title, v.firstName, v.middleName, v.lastName, v.familyName, v.fullNameAr, v.maritalStatus, v.email, v.phone, v.deviceId].join(' '));
 }
 
 /** Maps a stored employee row back to the camelCase input shape used by validate/update. */
@@ -73,7 +81,7 @@ function employeeToRaw(e) {
     employeeNumber: e.employee_number, title: e.title, firstName: e.first_name, middleName: e.middle_name,
     lastName: e.last_name, familyName: e.family_name, fullNameAr: e.full_name_ar,
     maritalStatus: e.marital_status ?? '', status: e.status,
-    departmentId: e.department_id, branchId: e.branch_id, designationId: e.designation_id,
+    departmentId: e.department_id,
     reportsToId: e.reports_to_id, leaveApproverId: e.leave_approver_id,
     joiningDate: e.joining_date, relievingDate: e.relieving_date, deviceId: e.device_id,
     phone: e.phone, email: e.email,
@@ -82,16 +90,13 @@ function employeeToRaw(e) {
 
 const LIST_SQL = `
   SELECT e.id, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name,
-         COALESCE(NULLIF(e.full_name_ar, ''), trim(e.title || ' ' || e.first_name || ' ' || e.middle_name || ' ' || e.last_name)) AS full_name_ar,
+         COALESCE(NULLIF(e.full_name_ar, ''), replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ')) AS full_name_ar,
          e.marital_status, e.status, e.joining_date, e.relieving_date, e.email, e.phone, e.device_id, e.created_at,
-         e.department_id, e.branch_id, e.designation_id, e.reports_to_id, e.leave_approver_id,
+         e.department_id, e.reports_to_id, e.leave_approver_id,
          d.name_en AS department_en, d.name_ar AS department_ar,
-         b.name_en AS branch_en, g.name_en AS designation_en,
-         trim(e.title || ' ' || e.first_name || ' ' || e.middle_name || ' ' || e.last_name) AS full_name
+         replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS full_name
   FROM employees e
-  LEFT JOIN departments d ON d.id = e.department_id
-  LEFT JOIN branches b ON b.id = e.branch_id
-  LEFT JOIN designations g ON g.id = e.designation_id`;
+  LEFT JOIN departments d ON d.id = e.department_id`;
 
 export const peopleService = {
   list(db, f = {}) {
@@ -105,7 +110,7 @@ export const peopleService = {
       where.push('e.status = ?');
       args.push(f.status);
     }
-    for (const [key, col] of [['departmentId', 'department_id'], ['branchId', 'branch_id'], ['designationId', 'designation_id'], ['reportsToId', 'reports_to_id']]) {
+    for (const [key, col] of [['departmentId', 'department_id'], ['reportsToId', 'reports_to_id']]) {
       if (f[key]) {
         where.push(`e.${col} = ?`);
         args.push(Number(f[key]));
@@ -153,12 +158,12 @@ export const peopleService = {
       const r = db
         .prepare(
           `INSERT INTO employees (employee_number, title, first_name, middle_name, last_name, family_name, full_name_ar, marital_status, status,
-             department_id, branch_id, designation_id, reports_to_id, leave_approver_id,
+             department_id, reports_to_id, leave_approver_id,
              joining_date, relieving_date, device_id, phone, email, search_key, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(number, v.title, v.firstName, v.middleName, v.lastName, v.familyName, v.fullNameAr, v.maritalStatus, v.status,
-          v.departmentId, v.branchId, v.designationId, v.reportsToId, v.leaveApproverId,
+          v.departmentId, v.reportsToId, v.leaveApproverId,
           v.joiningDate, v.relievingDate, v.deviceId, v.phone, v.email, searchKey(v, number), now, now);
       const id = Number(r.lastInsertRowid);
       audit(db, 'employee', id, 'create', { employeeNumber: number });
@@ -185,14 +190,14 @@ export const peopleService = {
       if (v.reportsToId && cycle(v.reportsToId)) throw bad('This manager already reports (directly or indirectly) to this employee');
       db.prepare(
         `UPDATE employees SET title=?, first_name=?, middle_name=?, last_name=?, family_name=?, full_name_ar=?, marital_status=?, status=?,
-           department_id=?, branch_id=?, designation_id=?, reports_to_id=?, leave_approver_id=?,
+           department_id=?, reports_to_id=?, leave_approver_id=?,
            joining_date=?, relieving_date=?, device_id=?, phone=?, email=?, search_key=?, updated_at=?
          WHERE id = ?`,
       ).run(v.title, v.firstName, v.middleName, v.lastName, v.familyName, v.fullNameAr, v.maritalStatus, v.status,
-        v.departmentId, v.branchId, v.designationId, v.reportsToId, v.leaveApproverId,
+        v.departmentId, v.reportsToId, v.leaveApproverId,
         v.joiningDate, v.relievingDate, v.deviceId, v.phone, v.email, searchKey(v, cur.employee_number),
         new Date().toISOString(), cur.id);
-      const FIELD_MAP = { title: 'title', firstName: 'first_name', middleName: 'middle_name', lastName: 'last_name', familyName: 'family_name', fullNameAr: 'full_name_ar', maritalStatus: 'marital_status', status: 'status', departmentId: 'department_id', branchId: 'branch_id', designationId: 'designation_id', reportsToId: 'reports_to_id', leaveApproverId: 'leave_approver_id', joiningDate: 'joining_date', relievingDate: 'relieving_date', deviceId: 'device_id', phone: 'phone', email: 'email' };
+      const FIELD_MAP = { title: 'title', firstName: 'first_name', middleName: 'middle_name', lastName: 'last_name', familyName: 'family_name', fullNameAr: 'full_name_ar', maritalStatus: 'marital_status', status: 'status', departmentId: 'department_id', reportsToId: 'reports_to_id', leaveApproverId: 'leave_approver_id', joiningDate: 'joining_date', relievingDate: 'relieving_date', deviceId: 'device_id', phone: 'phone', email: 'email' };
       const changed = Object.entries(FIELD_MAP).filter(([k, col]) => String(v[k] ?? '') !== String(cur[col] ?? '')).map(([k]) => k);
       if (changed.length) audit(db, 'employee', cur.id, 'update', { changed });
       return this.get(db, cur.id);
@@ -267,7 +272,9 @@ export const peopleService = {
   listDepartments(db) {
     return db.prepare(
       `SELECT d.id, d.name_en, d.name_ar, d.parent_id, d.head_employee_id, d.is_group,
-              p.name_en AS parent_en, h.first_name || ' ' || h.last_name AS head_name,
+              p.name_en AS parent_en,
+              CASE WHEN trim(COALESCE(h.title, '')) <> '' THEN trim(h.title) || ' \u00b7 ' || replace(replace(trim(h.first_name || ' ' || h.middle_name || ' ' || h.last_name || ' ' || h.family_name), '  ', ' '), '  ', ' ')
+                   ELSE replace(replace(trim(h.first_name || ' ' || h.middle_name || ' ' || h.last_name || ' ' || h.family_name), '  ', ' '), '  ', ' ') END AS head_name,
               (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id) AS employee_count
        FROM departments d
        LEFT JOIN departments p ON p.id = d.parent_id
@@ -332,67 +339,4 @@ export const peopleService = {
     });
   },
 
-  // ---- Branches and designations ----
-  listBranches(db) { return db.prepare('SELECT * FROM branches ORDER BY name_en').all(); },
-  listDesignations(db) { return db.prepare('SELECT * FROM designations ORDER BY name_en').all(); },
-  createBranch(db, raw) {
-    return transaction(db, () => {
-      const nameEn = text(raw.nameEn ?? raw.name, 120);
-      if (!nameEn) throw bad('Branch name is required');
-      if (db.prepare('SELECT 1 FROM branches WHERE name_en = ?').get(nameEn)) throw conflict(`Branch "${nameEn}" already exists`);
-      const r = db.prepare('INSERT INTO branches (name_en, name_ar) VALUES (?, ?)').run(nameEn, text(raw.nameAr, 120));
-      audit(db, 'branch', r.lastInsertRowid, 'create', { nameEn });
-      return db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(r.lastInsertRowid));
-    });
-  },
-  updateBranch(db, id, raw) {
-    return transaction(db, () => {
-      const cur = db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(id));
-      if (!cur) throw notFound('Branch not found');
-      const nameEn = text(raw.nameEn ?? raw.name, 120) || cur.name_en;
-      if (nameEn !== cur.name_en && db.prepare('SELECT 1 FROM branches WHERE name_en = ? AND id <> ?').get(nameEn, cur.id)) throw conflict(`Branch "${nameEn}" already exists`);
-      db.prepare('UPDATE branches SET name_en = ?, name_ar = ? WHERE id = ?').run(nameEn, text(raw.nameAr, 120), cur.id);
-      return db.prepare('SELECT * FROM branches WHERE id = ?').get(cur.id);
-    });
-  },
-  removeBranch(db, id) {
-    return transaction(db, () => {
-      const cur = db.prepare('SELECT * FROM branches WHERE id = ?').get(Number(id));
-      if (!cur) throw notFound('Branch not found');
-      if (db.prepare('SELECT 1 FROM employees WHERE branch_id = ? LIMIT 1').get(cur.id)) throw conflict(`${cur.name_en} still has employees. Move them to another branch first.`);
-      db.prepare('DELETE FROM branches WHERE id = ?').run(cur.id);
-      audit(db, 'branch', cur.id, 'delete');
-      return { ok: true };
-    });
-  },
-  createDesignation(db, raw) {
-    return transaction(db, () => {
-      const nameEn = text(raw.nameEn ?? raw.name, 120);
-      if (!nameEn) throw bad('Designation name is required');
-      if (db.prepare('SELECT 1 FROM designations WHERE name_en = ?').get(nameEn)) throw conflict(`Designation "${nameEn}" already exists`);
-      const r = db.prepare('INSERT INTO designations (name_en, name_ar) VALUES (?, ?)').run(nameEn, text(raw.nameAr, 120));
-      audit(db, 'designation', r.lastInsertRowid, 'create', { nameEn });
-      return db.prepare('SELECT * FROM designations WHERE id = ?').get(Number(r.lastInsertRowid));
-    });
-  },
-  updateDesignation(db, id, raw) {
-    return transaction(db, () => {
-      const cur = db.prepare('SELECT * FROM designations WHERE id = ?').get(Number(id));
-      if (!cur) throw notFound('Designation not found');
-      const nameEn = text(raw.nameEn ?? raw.name, 120) || cur.name_en;
-      if (nameEn !== cur.name_en && db.prepare('SELECT 1 FROM designations WHERE name_en = ? AND id <> ?').get(nameEn, cur.id)) throw conflict(`Designation "${nameEn}" already exists`);
-      db.prepare('UPDATE designations SET name_en = ?, name_ar = ? WHERE id = ?').run(nameEn, text(raw.nameAr, 120), cur.id);
-      return db.prepare('SELECT * FROM designations WHERE id = ?').get(cur.id);
-    });
-  },
-  removeDesignation(db, id) {
-    return transaction(db, () => {
-      const cur = db.prepare('SELECT * FROM designations WHERE id = ?').get(Number(id));
-      if (!cur) throw notFound('Designation not found');
-      if (db.prepare('SELECT 1 FROM employees WHERE designation_id = ? LIMIT 1').get(cur.id)) throw conflict(`${cur.name_en} still has employees. Move them to another designation first.`);
-      db.prepare('DELETE FROM designations WHERE id = ?').run(cur.id);
-      audit(db, 'designation', cur.id, 'delete');
-      return { ok: true };
-    });
-  },
 };

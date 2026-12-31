@@ -2,6 +2,7 @@ import { transaction, audit, getSetting, trackingStart, notify } from './common.
 import { isDate, addDays, daysBetween, weekday, dateRange, monthRange } from '../core/dates.js';
 import { bad, conflict, notFound, AppError } from '../core/errors.js';
 import { getEmployee, nonWorkingReason, weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
+import { fullName } from './people.js';
 import { CODES, MANUAL_CODES, PRESENT_CODES, isManualCode, statusLabel } from '../core/statuses.js';
 import { normalizeSearch } from '../core/text.js';
 
@@ -86,17 +87,17 @@ export function markBulk(db, clock, { date, employeeIds, status, lateEntry, earl
     for (const id of ids) {
       const emp = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
       if (!emp) { results.skipped.push({ employeeId: id, reason: 'Employee not found' }); continue; }
-      const name = `${emp.first_name} ${emp.last_name}`.trim();
-      if (!ACTIVE_EMPLOYEE.includes(emp.status)) { results.skipped.push({ employeeId: id, name, reason: `Status is ${emp.status}` }); continue; }
-      if (date < emp.joining_date || (emp.relieving_date && date > emp.relieving_date)) { results.skipped.push({ employeeId: id, name, reason: 'Outside employment dates' }); continue; }
+      const name = fullName(emp);
+      if (!ACTIVE_EMPLOYEE.includes(emp.status)) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: `Status is ${emp.status}` }); continue; }
+      if (date < emp.joining_date || (emp.relieving_date && date > emp.relieving_date)) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'Outside employment dates' }); continue; }
       const existing = db.prepare('SELECT * FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, date);
-      if (approvedLeaveOn(db, emp.id, date)) { results.skipped.push({ employeeId: id, name, reason: 'On approved leave' }); continue; }
+      if (approvedLeaveOn(db, emp.id, date)) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'On approved leave' }); continue; }
       const reason = nonWorkingReason(db, emp, date);
-      if (reason) { results.skipped.push({ employeeId: id, name, reason: 'Weekly off' }); continue; }
-      if (existing) { results.skipped.push({ employeeId: id, name, reason: 'Already marked' }); continue; }
+      if (reason) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'Weekly off' }); continue; }
+      if (existing) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'Already marked' }); continue; }
       checkDate(db, clock, emp, date);
       const newId = insertAttendance(db, clock, emp, { date, status, lateEntry, earlyExit, source: 'Tool' });
-      results.created.push({ employeeId: id, name, attendanceId: newId });
+      results.created.push({ employeeId: id, title: emp.title ?? '', name, attendanceId: newId });
     }
     return results;
   });
@@ -128,8 +129,8 @@ function attendanceRangePlan(db, clock, { from, to, employeeIds, status, lateEnt
     for (const id of ids) {
       const emp = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
       if (!emp) { skipped.push({ employeeId: id, date: d, reason: 'Employee not found' }); continue; }
-      const name = `${emp.first_name} ${emp.last_name}`.trim();
-      const skip = (reason) => skipped.push({ employeeId: id, name, date: d, reason });
+      const name = fullName(emp);
+      const skip = (reason) => skipped.push({ employeeId: id, title: emp.title ?? '', name, date: d, reason });
       if (!ACTIVE_EMPLOYEE.includes(emp.status)) { skip(`Status is ${emp.status}`); continue; }
       if (d < emp.joining_date || (emp.relieving_date && d > emp.relieving_date)) { skip('Outside employment dates'); continue; }
       const ts = trackingStart(db);
@@ -137,7 +138,7 @@ function attendanceRangePlan(db, clock, { from, to, employeeIds, status, lateEnt
       if (approvedLeaveOn(db, emp.id, d)) { skip('On approved leave'); continue; }
       if (nonWorkingReason(db, emp, d)) { skip('Weekly off'); continue; }
       if (db.prepare('SELECT id FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, d)) { skip('Already marked'); continue; }
-      planned.push({ emp, employeeId: id, name, date: d, status, lateEntry: !!lateEntry, earlyExit: !!earlyExit });
+      planned.push({ emp, employeeId: id, title: emp.title ?? '', name, date: d, status, lateEntry: !!lateEntry, earlyExit: !!earlyExit });
     }
   }
   return { from, to, planned, skipped };
@@ -160,7 +161,7 @@ export function markAttendanceRange(db, clock, input) {
     const created = [];
     for (const p of plan.planned) {
       const id = insertAttendance(db, clock, p.emp, { date: p.date, status: p.status, lateEntry: p.lateEntry, earlyExit: p.earlyExit, source: 'Manual' });
-      created.push({ employeeId: p.employeeId, name: p.name, date: p.date, attendanceId: id });
+      created.push({ employeeId: p.employeeId, title: p.title ?? '', name: p.name, date: p.date, attendanceId: id });
     }
     return { from: plan.from, to: plan.to, created, createdCount: created.length, skipped: plan.skipped };
   });
@@ -177,7 +178,7 @@ export function attendanceTool(db, clock, f) {
   const args = [];
   const status = f.status ?? 'Active';
   if (status !== 'all') { where.push('e.status = ?'); args.push(status); }
-  for (const [key, col] of [['departmentId', 'department_id'], ['branchId', 'branch_id'], ['designationId', 'designation_id']]) {
+  for (const [key, col] of [['departmentId', 'department_id']]) {
     if (f[key]) { where.push(`e.${col} = ?`); args.push(Number(f[key])); }
   }
   if (f.q) { where.push('(e.search_key LIKE ? OR e.employee_number LIKE ?)'); args.push(`%${normalizeSearch(f.q)}%`, `%${f.q}%`); }
@@ -188,8 +189,8 @@ export function attendanceTool(db, clock, f) {
   ).all(...args);
   const groups = { noAttendance: [], marked: [], skipped: [] };
   for (const e of emps) {
-    const name = `${e.first_name} ${e.last_name}`.trim();
-    const base = { id: e.id, employee_number: e.employee_number, name, department: e.department_en ?? '', designation_id: e.designation_id ?? null };
+    const name = fullName(e);
+    const base = { id: e.id, employee_number: e.employee_number, title: e.title ?? '', name, department: e.department_en ?? '' };
     if (!ACTIVE_EMPLOYEE.includes(e.status) && status === 'all') { groups.skipped.push({ ...base, reason: `Status is ${e.status}` }); continue; }
     if (date < e.joining_date || (e.relieving_date && date > e.relieving_date)) { groups.skipped.push({ ...base, reason: 'Outside employment dates' }); continue; }
     const att = db.prepare('SELECT * FROM attendance WHERE employee_id = ? AND att_date = ?').get(e.id, date);
@@ -221,13 +222,13 @@ export function listAttendance(db, f = {}) {
   if (f.departmentId) { where.push('e.department_id = ?'); args.push(Number(f.departmentId)); }
   if (f.source) { where.push('a.source = ?'); args.push(f.source); }
   return db.prepare(
-    `SELECT a.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name, d.name_en AS department_en,
-            dg.name_en AS designation_en, dg.name_ar AS designation_ar,
-            t.name_en AS leave_type_en, t.color AS leave_color
+    `SELECT a.*, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
+            replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS employee_name,
+            d.name_en AS department_en, d.name_ar AS department_ar,
+            t.name_en AS leave_type_en, t.name_ar AS leave_type_ar, t.color AS leave_color
      FROM attendance a
      JOIN employees e ON e.id = a.employee_id
      LEFT JOIN departments d ON d.id = e.department_id
-     LEFT JOIN designations dg ON dg.id = e.designation_id
      LEFT JOIN leave_types t ON t.id = a.leave_type_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY a.att_date DESC, e.employee_number LIMIT 5000`,
@@ -290,11 +291,9 @@ export function dailyStatus(db, clock, date) {
   const isOff = weeklyOff.includes(weekday(date));
   const placeholders = ACTIVE_EMPLOYEE.map(() => '?').join(',');
   const emps = db.prepare(
-    `SELECT e.id, e.employee_number, e.first_name, e.last_name, e.status,
-            d.name_en AS department_en, d.name_ar AS department_ar,
-            dg.name_en AS designation_en, dg.name_ar AS designation_ar
+    `SELECT e.id, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar, e.status,
+            d.name_en AS department_en, d.name_ar AS department_ar
      FROM employees e LEFT JOIN departments d ON d.id = e.department_id
-     LEFT JOIN designations dg ON dg.id = e.designation_id
      WHERE e.joining_date <= ? AND (e.relieving_date IS NULL OR e.relieving_date >= ?)
        AND e.status IN (${placeholders})
      ORDER BY e.employee_number`,
@@ -322,11 +321,10 @@ export function dailyStatus(db, clock, date) {
     return {
       employeeId: e.id,
       employeeNumber: e.employee_number,
-      name: `${e.first_name} ${e.last_name}`.trim(),
+      title: e.title ?? '',
+      name: fullName(e),
       departmentEn: e.department_en ?? '',
       departmentAr: e.department_ar ?? '',
-      designationEn: e.designation_en ?? '',
-      designationAr: e.designation_ar ?? '',
       status: e.status,
       code,
       attendanceId: rec ? rec.id : null,
@@ -353,7 +351,7 @@ export function dailyStatus(db, clock, date) {
       before: rows.filter((r) => r.state === 'before').length,
       missing: rows.filter((r) => r.state === 'missing').length,
     },
-    noLeaveThisYear: rows.filter((r) => !r.hasLeaveThisYear).map((r) => ({ employeeId: r.employeeId, name: r.name, designationEn: r.designationEn, designationAr: r.designationAr })),
+    noLeaveThisYear: rows.filter((r) => !r.hasLeaveThisYear).map((r) => ({ employeeId: r.employeeId, title: r.title ?? '', name: r.name })),
   };
 }
 

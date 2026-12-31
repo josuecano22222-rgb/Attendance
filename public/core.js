@@ -24,14 +24,12 @@ export const chip = (status, label) => {
 };
 export const deptName = (d) => (S.lang === 'ar' && d?.name_ar ? d.name_ar : d?.name_en ?? d?.department_en ?? '');
 export const pick = (en, ar) => (S.lang === 'ar' && ar ? ar : en);
-export const empName = (e) => pick(e.full_name || `${e.first_name} ${e.last_name}`.trim(), e.full_name_ar);
-/** Employee display everywhere: designation (cargo) first, then the name only. */
+export const empName = (e) => pick(e.full_name || [e.first_name, e.middle_name, e.last_name, e.family_name].filter(Boolean).join(' '), e.full_name_ar);
+/** Employee display everywhere: the Title (primary identifier) first, then the full name. */
 export const empLabel = (e) => {
   if (!e) return '';
-  const desFromMeta = e.designation_id ? S.meta.designations.find((d) => d.id === e.designation_id) : null;
-  const des = pick(e.designation_en ?? e.designationEn ?? desFromMeta?.name_en ?? '', e.designation_ar ?? e.designationAr ?? desFromMeta?.name_ar);
   const name = e.name ?? e.employee_name ?? empName(e);
-  return des && name ? `${des} · ${name}` : String(name ?? '');
+  return [e.title, name].filter(Boolean).join(' · ');
 };
 export const num = (n) => new Intl.NumberFormat(S.lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en', { maximumFractionDigits: 2 }).format(n ?? 0);
 export const fmtDate = (d) => (d ? new Intl.DateTimeFormat(S.lang === 'ar' ? 'ar' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(d.slice(0, 10) + 'T00:00:00Z')) : '');
@@ -55,7 +53,7 @@ const ACTIVITY_KEYS = {
 };
 const FIELD_LABELS = {
   firstName: 'firstName', middleName: 'middleName', lastName: 'lastName', familyName: 'familyName',
-  employeeNumber: 'employeeId', departmentId: 'department', branchId: 'branch', designationId: 'designation',
+  employeeNumber: 'employeeId', departmentId: 'department',
   maritalStatus: 'maritalStatus', status: 'status', joiningDate: 'joiningDate', relievingDate: 'relievingDate',
   email: 'email', phone: 'phone', title: 'title',
 };

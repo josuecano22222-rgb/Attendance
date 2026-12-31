@@ -19,36 +19,35 @@ function findHeaderRow(ws, firstCell) {
 }
 
 describe('exports: formats and customizable header/footer', () => {
-  test('monthlyTable follows the register layout (No/Location/Designation/Name/Surname, 31 days, 10 count columns)', () => {
+  test('monthlyTable follows the register layout (No/Title/Name/Surname, 31 days, 10 count columns)', () => {
     const cells = Array.from({ length: 31 }, () => ({ code: '' }));
     cells[0] = { code: 'P' };
     cells[1] = { code: 'WO' };
     cells[2] = { code: 'A' };
     cells[3] = { code: 'LV' };
     const sheet = { rows: [{ id: 7, employee_number: 'E7', name: 'Full Name', cells }] };
-    const empInfo = new Map([[7, { name: 'Full', surname: 'Name', location: 'Head Office', designation: 'Engineer' }]]);
+    const empInfo = new Map([[7, { title: 'Ms', name: 'Full', surname: 'Name' }]]);
     const { columns, rows } = monthlyTable(sheet, empInfo, 'en');
-    assert.equal(columns.length, 5 + 31 + 10);
-    assert.deepEqual(columns.slice(0, 5).map((c) => c.label), ['No.', 'Location', 'Designation', 'Name', 'Surname']);
-    assert.equal(columns[5].label, '1');
-    assert.equal(columns[35].label, '31');
-    assert.deepEqual(columns.slice(36).map((c) => c.label), MONTHLY_COUNT_DEFS.map((d) => d.label));
+    assert.equal(columns.length, 4 + 31 + 10);
+    assert.deepEqual(columns.slice(0, 4).map((c) => c.label), ['No.', 'Title', 'Name', 'Surname']);
+    assert.equal(columns[4].label, '1');
+    assert.equal(columns[34].label, '31');
+    assert.deepEqual(columns.slice(35).map((c) => c.label), MONTHLY_COUNT_DEFS.map((d) => d.label));
     const [row] = rows;
     assert.equal(row[0].v, 1);
-    assert.equal(row[1].v, 'Head Office');
-    assert.equal(row[2].v, 'Engineer', 'cargo (designation) has its own column, before the name');
-    assert.equal(row[3].v, 'Full');
-    assert.equal(row[4].v, 'Name');
-    assert.equal(row[5].v, 'P');
-    assert.equal(row[6].v, '/', 'weekly offs are marked / in the register');
-    assert.equal(row[7].v, 'A');
-    // counts: P=1 at 36, L=0 at 37, A=1 at 38, HP=0 at 41, LV=1 at 42, others 0
-    assert.equal(row[36].v, 1);
-    assert.equal(row[37].v, 0);
-    assert.equal(row[38].v, 1);
-    assert.equal(row[41].v, 0);
-    assert.equal(row[42].v, 1);
-    assert.equal(row[45].v, 0);
+    assert.equal(row[1].v, 'Ms', 'the employee Title has its own column, before the name');
+    assert.equal(row[2].v, 'Full');
+    assert.equal(row[3].v, 'Name');
+    assert.equal(row[4].v, 'P');
+    assert.equal(row[5].v, '/', 'weekly offs are marked / in the register');
+    assert.equal(row[6].v, 'A');
+    // counts: P=1 at 35, L=0 at 36, A=1 at 37, HP=0 at 40, LV=1 at 41, others 0
+    assert.equal(row[35].v, 1);
+    assert.equal(row[36].v, 0);
+    assert.equal(row[37].v, 1);
+    assert.equal(row[40].v, 0);
+    assert.equal(row[41].v, 1);
+    assert.equal(row[44].v, 0);
   });
 
   test('HTTP: CSV, Excel and PDF exports honour header/footer customization', async () => {
@@ -74,7 +73,7 @@ describe('exports: formats and customizable header/footer', () => {
       assert.deepEqual([...csv.buf.slice(0, 3)], [0xef, 0xbb, 0xbf], 'CSV keeps the UTF-8 BOM');
       const csvText = csv.buf.toString('utf8');
       assert.match(csvText, /^﻿Acme Corp\r\nStaff List · \d{4}-\d{2}-\d{2}/);
-      assert.match(csvText, /Employee ID,Designation,Name/, 'cargo column comes before the name');
+      assert.match(csvText, /Employee ID,Title,Name/, 'Title column comes before the name');
       assert.match(csvText, /Confidential\r\n$/);
 
       const xlsx = await getBuf(`/api/export/employees?format=xlsx&lang=en&${hdr}`);
@@ -87,7 +86,7 @@ describe('exports: formats and customizable header/footer', () => {
       const headerRow = findHeaderRow(ws, 'Employee ID');
       assert.ok(headerRow > 2, 'header row follows the title band');
       const dataRow = rowValues(ws, headerRow + 1);
-      assert.ok(!dataRow[1], 'the Designation column precedes the name and is empty in this fixture');
+      assert.ok(!dataRow[1], 'the Title column precedes the name and is empty in this fixture');
       assert.ok(dataRow[2].includes('Ada') && dataRow[2].includes('Lovelace'), 'employee name lands in the Name column');
 
       const pdf = await getBuf(`/api/export/employees?format=pdf&lang=en&${hdr}`);
@@ -185,8 +184,7 @@ describe('exports: formats and customizable header/footer', () => {
         return { status: res.status, json: await res.json() };
       };
       const dept = (await post('/api/departments', { nameEn: 'Ops' })).json;
-      const branch = (await post('/api/branches', { nameEn: 'Head Office' })).json;
-      const emp = (await post('/api/employees', { firstName: 'Eve', lastName: 'Employee', departmentId: dept.id, branchId: branch.id, joiningDate: '2025-01-01' })).json;
+      const emp = (await post('/api/employees', { title: 'Ms', firstName: 'Eve', lastName: 'Employee', departmentId: dept.id, joiningDate: '2025-01-01' })).json;
       const meta = await (await fetch(base + '/api/meta')).json();
       const today = meta.today;
       const markRes = await fetch(base + '/api/attendance', {
@@ -203,19 +201,18 @@ describe('exports: formats and customizable header/footer', () => {
       const headerRow = findHeaderRow(ws, 'No.');
       assert.equal(headerRow, 3, 'title band (2 rows) then the register header');
       const headers = rowValues(ws, headerRow);
-      assert.equal(headers.length, 46);
-      assert.deepEqual(headers.slice(0, 5), ['No.', 'Location', 'Designation', 'Name', 'Surname']);
-      assert.equal(headers[5], '1');
-      assert.equal(headers[35], '31');
-      assert.equal(headers[36], 'Attendance (P)');
-      assert.equal(headers[45], 'Training Courses (TC)');
+      assert.equal(headers.length, 45);
+      assert.deepEqual(headers.slice(0, 4), ['No.', 'Title', 'Name', 'Surname']);
+      assert.equal(headers[4], '1');
+      assert.equal(headers[34], '31');
+      assert.equal(headers[35], 'Attendance (P)');
+      assert.equal(headers[44], 'Training Courses (TC)');
       const eveRow = rowValues(ws, headerRow + 1);
-      assert.equal(eveRow[1], 'Head Office');
-      assert.equal(eveRow[2] ?? '', '', 'no designation assigned in this fixture');
-      assert.equal(eveRow[3], 'Eve');
-      assert.equal(eveRow[4], 'Employee');
-      assert.equal(eveRow[5 + dayNum - 1], 'P', 'today\'s code lands on its day column');
-      assert.equal(eveRow[36], 1, 'Attendance (P) count column totals the month');
+      assert.equal(eveRow[1], 'Ms', 'the employee Title is the register column');
+      assert.equal(eveRow[2], 'Eve');
+      assert.equal(eveRow[3], 'Employee');
+      assert.equal(eveRow[4 + dayNum - 1], 'P', 'today\'s code lands on its day column');
+      assert.equal(eveRow[35], 1, 'Attendance (P) count column totals the month');
 
       const pdfRes = await fetch(`${base}/api/export/monthly?format=pdf&month=${month}&lang=en&line1=Acme&line2=Monthly%20Attendance&pageNumbers=1`);
       assert.equal(pdfRes.status, 200);
@@ -224,9 +221,9 @@ describe('exports: formats and customizable header/footer', () => {
 
       // Column names are Arabic by default; English only when explicitly requested.
       const csvAr = await (await fetch(`${base}/api/export/monthly?format=csv&month=${month}`)).text();
-      assert.ok(csvAr.includes('الرقم الوظيفي,المسمى الوظيفي,الاسم,'), 'monthly CSV headers are Arabic by default, cargo before name');
+      assert.ok(csvAr.includes('الرقم الوظيفي,اللقب,الاسم,'), 'monthly CSV headers are Arabic by default, Title before name');
       const empAr = await (await fetch(`${base}/api/export/employees?format=csv`)).text();
-      assert.ok(empAr.includes('الرقم الوظيفي,المسمى الوظيفي,الاسم,'), 'employees CSV headers are Arabic by default');
+      assert.ok(empAr.includes('الرقم الوظيفي,اللقب,الاسم,'), 'employees CSV headers are Arabic by default');
 
     } finally {
       srv.server.close();

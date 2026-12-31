@@ -56,7 +56,7 @@ export const avatarOf = (e, cls = '') => {
 export async function pageEmployees(m, q) {
   const f = {
     q: q.q ?? '', status: q.status ?? 'all', departmentId: q.departmentId ?? '',
-    designationId: q.designationId ?? '', branchId: q.branchId ?? '', maritalStatus: q.maritalStatus ?? '',
+    maritalStatus: q.maritalStatus ?? '',
     reportsToId: q.reportsToId ?? '', joiningFrom: q.joiningFrom ?? '', joiningTo: q.joiningTo ?? '',
   };
   const [data, all, dash] = await Promise.all([
@@ -72,7 +72,7 @@ export async function pageEmployees(m, q) {
     ['clock-check', t('onLeaveToday'), dash?.cards?.onLeaveToday ?? 0],
     ['user-plus', t('recentlyAdded'), all.rows.filter((e) => e.created_at && e.created_at.slice(0, 10) >= since30).length],
   ];
-  const advKeys = ['designationId', 'branchId', 'maritalStatus', 'reportsToId', 'joiningFrom', 'joiningTo'];
+  const advKeys = ['maritalStatus', 'reportsToId', 'joiningFrom', 'joiningTo'];
   const advActive = advKeys.some((k) => f[k]);
   const anyActive = Boolean(f.q || f.status !== 'all' || f.departmentId || advActive);
   const empOpt = (r) => empLabel(r);
@@ -82,8 +82,6 @@ export async function pageEmployees(m, q) {
     f.q ? chipFor('q', t('search'), f.q) : '',
     f.status !== 'all' ? chipFor('status', t('status'), statusText(f.status)) : '',
     f.departmentId ? chipFor('departmentId', t('department'), optName(S.meta.departments, f.departmentId)) : '',
-    f.designationId ? chipFor('designationId', t('designation'), optName(S.meta.designations, f.designationId)) : '',
-    f.branchId ? chipFor('branchId', t('branch'), optName(S.meta.branches, f.branchId)) : '',
     f.maritalStatus ? chipFor('maritalStatus', t('maritalStatus'), t(f.maritalStatus === 'Married' ? 'married' : 'single')) : '',
     f.reportsToId ? chipFor('reportsToId', t('reportsTo'), empOpt(S.meta.employees.find((x) => String(x.id) === f.reportsToId) ?? {})) : '',
     f.joiningFrom ? chipFor('joiningFrom', t('joiningFrom'), fmtDate(f.joiningFrom)) : '',
@@ -98,8 +96,6 @@ export async function pageEmployees(m, q) {
       ${anyActive ? `<button type="button" class="btn ghost" id="freset">${ic('refresh')} ${esc(t('resetFilters'))}</button>` : ''}
     </div>
     <div class="filters" id="adv-row" style="margin:12px 0 0" ${advActive ? '' : 'hidden'}>
-      ${field(t('designation'), `<select id="fdes">${opts(S.meta.designations, 'id', (r) => pick(r.name_en, r.name_ar), f.designationId, t('allDesignations'))}</select>`)}
-      ${field(t('branch'), `<select id="fbr">${opts(S.meta.branches, 'id', (r) => pick(r.name_en, r.name_ar), f.branchId, t('allBranches'))}</select>`)}
       ${field(t('maritalStatus'), `<select id="fmar">${opts([{ v: '', l: t('allMaritalStatuses') }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, f.maritalStatus)}</select>`)}
       ${field(t('reportsTo'), `<select id="fmgr">${opts(S.meta.employees, 'id', empOpt, f.reportsToId, '—')}</select>`)}
       ${field(t('joiningFrom'), `<input type="date" id="fjf" value="${esc(f.joiningFrom)}">`)}
@@ -109,26 +105,24 @@ export async function pageEmployees(m, q) {
   </div>`;
   const rows = data.rows.map((e) => `<tr data-id="${e.id}">
       <td class="num" data-label="${esc(t('employeeId'))}"><a href="#/employees/${e.id}">${esc(e.employee_number)}</a></td>
-      <td data-label="${esc(t('designation'))}">${esc(pick(e.designation_en ?? '', e.designation_ar))}</td>
       <td class="emp-main" data-label="${esc(t('name'))}"><span class="emp-id">${avatarOf(e)}<span class="emp-id-text"><a class="emp-name" href="#/employees/${e.id}">${esc(empName(e))}</a>${e.email ? `<span class="emp-mail">${esc(e.email)}</span>` : ''}</span></span></td>
       <td data-label="${esc(t('department'))}">${esc(pick(e.department_en ?? '', e.department_ar))}</td>
       <td data-label="${esc(t('status'))}">${chip(e.status)}</td>
       <td data-label="${esc(t('maritalStatus'))}">${e.marital_status ? esc(t(e.marital_status === 'Married' ? 'married' : 'single')) : '<span class="muted">—</span>'}</td>
       <td class="num" data-label="${esc(t('joiningDate'))}">${fmtDate(e.joining_date)}</td>
-      <td data-label="${esc(t('branch'))}">${esc(pick(e.branch_en ?? '', e.branch_ar))}</td>
       <td data-label="${esc(t('contactInfo'))}">${e.phone ? esc(e.phone) : (e.email ? esc(e.email) : '<span class="muted">—</span>')}${e.phone && e.email ? `<div class="muted small">${esc(e.email)}</div>` : ''}</td>
     </tr>`).join('');
   m.innerHTML = head(t('employees'), crumbLink(t('organization'), '#/employees'), `${exportLink('employees', f)}<button class="btn primary" id="new-emp">${ic('user-plus')} ${esc(t('newEmployee'))}</button>`, t('employeesSubtitle')) +
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
     `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
-    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th>${esc(t('designation'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('branch'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : all.total ? empty(t('noMatchingEmployees'), t('filteredEmptyHint'), `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
       : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`));
   const go = (patch = {}) => {
     const nf = {
       q: $('#fq').value.trim(), status: $('#fs').value, departmentId: $('#fd').value,
-      designationId: $('#fdes').value, branchId: $('#fbr').value, maritalStatus: $('#fmar').value,
+      maritalStatus: $('#fmar').value,
       reportsToId: $('#fmgr').value, joiningFrom: $('#fjf').value, joiningTo: $('#fjt').value, ...patch,
     };
     location.hash = '#/employees?' + qs(nf);
@@ -136,7 +130,7 @@ export async function pageEmployees(m, q) {
   let deb;
   $('#fq').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(go, 450); });
   $('#fq').addEventListener('change', go);
-  ['fs', 'fd', 'fdes', 'fbr', 'fmar', 'fmgr', 'fjf', 'fjt'].forEach((id) => $('#' + id)?.addEventListener('change', go));
+  ['fs', 'fd', 'fmar', 'fmgr', 'fjf', 'fjt'].forEach((id) => $('#' + id)?.addEventListener('change', go));
   $('#adv-toggle').onclick = () => {
     const row = $('#adv-row');
     const open = row.hidden;
@@ -243,8 +237,6 @@ export function employeeForm(emp = null) {
       ${field(t('employeeId'), `<input name="employeeNumber" value="${esc(e.employee_number ?? '')}" placeholder="${esc(t('autoNumber'))}"${emp ? ' readonly' : ''}>`)}
       ${field(t('status'), `<select name="status">${opts(['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'].map((s) => ({ v: s, l: statusText(s) })), 'v', (r) => r.l, e.status ?? 'Active')}</select>`)}
       ${deptCombo(e.department_id)}
-      ${field(t('branch'), `<select name="branchId">${opts(m.branches, 'id', (r) => pick(r.name_en, r.name_ar), e.branch_id, '—')}</select>`)}
-      ${field(t('designation'), `<select name="designationId">${opts(m.designations, 'id', (r) => pick(r.name_en, r.name_ar), e.designation_id, '—')}</select>`)}
       ${field(t('reportsTo'), `<select name="reportsToId">${opts(others, 'id', who, e.reports_to_id, '—')}</select>`)}
       ${field(t('leaveApprover'), `<select name="leaveApproverId">${opts(others, 'id', who, e.leave_approver_id, '—')}</select>`)}
       ${field(t('joiningDate'), `<input type="date" name="joiningDate" required value="${esc(e.joining_date ?? m.today)}">`, true)}
@@ -268,7 +260,7 @@ export function employeeForm(emp = null) {
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const body = formValues(ev.target);
-        for (const k of ['reportsToId', 'leaveApproverId', 'branchId', 'designationId', 'departmentId']) body[k] = body[k] ? Number(body[k]) : null;
+        for (const k of ['reportsToId', 'leaveApproverId', 'departmentId']) body[k] = body[k] ? Number(body[k]) : null;
         if (!body.employeeNumber) delete body.employeeNumber;
         if (!String(body.fullNameAr ?? '').trim()) delete body.fullNameAr;
         try {
@@ -289,8 +281,6 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
   const p = await get(`/employees/${id}/profile`);
   const e = p.employee;
   const dept = S.meta.departments.find((d) => d.id === e.department_id);
-  const desig = S.meta.designations.find((d) => d.id === e.designation_id);
-  const branch = S.meta.branches.find((d) => d.id === e.branch_id);
   const tabs = ['overview', 'attendance', 'leave', 'ledger', 'activity'];
   const labels = { overview: t('overview'), attendance: t('attendanceTab'), leave: t('leaveBalances'), ledger: t('ledger'), activity: t('activityTab') };
   const current = tabs.includes(tab) ? tab : 'overview';
@@ -315,8 +305,6 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
       <section class="card"><h2>${esc(t('employmentInfo'))}</h2><div class="form-grid">${[
         [t('status'), chip(e.status)],
         [t('department'), esc(dept ? deptName(dept) : '')],
-        [t('designation'), esc(desig ? pick(desig.name_en, desig.name_ar) : '')],
-        [t('branch'), esc(branch ? pick(branch.name_en, branch.name_ar) : '')],
         [t('reportsTo'), esc(person(e.reports_to_id))],
         [t('leaveApprover'), esc(person(e.leave_approver_id))],
         [t('joiningDate'), fmtDate(e.joining_date)],
@@ -334,9 +322,9 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     <div class="card prof-head">
       ${avatarOf(e, 'av-64')}
       <div class="prof-id">
-        <h1 style="margin:0">${esc(empLabel(e))}${e.title ? ` <span class="muted prof-title">${esc(e.title)}</span>` : ''}</h1>
+        <h1 style="margin:0">${esc(empLabel(e))}</h1>
         <div class="muted small">${esc(subLine)}${subLine ? ' · ' : ''}${esc(t('joiningDate'))} ${fmtDate(e.joining_date)}</div>
-        <div class="row prof-chips">${chip(e.status)}${e.marital_status ? `<span class="chip st-neutral">${esc(t(e.marital_status === 'Married' ? 'married' : 'single'))}</span>` : ''}${branch ? `<span class="chip st-neutral">${esc(pick(branch.name_en, branch.name_ar))}</span>` : ''}</div>
+        <div class="row prof-chips">${chip(e.status)}${e.marital_status ? `<span class="chip st-neutral">${esc(t(e.marital_status === 'Married' ? 'married' : 'single'))}</span>` : ''}</div>
       </div>
       <span class="grow"></span>
       <div class="row">
@@ -408,31 +396,3 @@ export async function pageDepartments(m) {
   $$('[data-dd]', m).forEach((b) => { b.onclick = async () => { const d = deps.find((x) => String(x.id) === b.dataset.dd); if (!(await confirmAction(`${t('delete')} ${d ? d.name_en : ''}? ${t('cannotUndo')}`))) return; try { await del(`/departments/${b.dataset.dd}`); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } }; });
 }
 
-export function pageSimpleMaster(kind) {
-  return async (m) => {
-    const rows = kind === 'branches' ? S.meta.branches : S.meta.designations;
-    const label = t(kind);
-    m.innerHTML = head(label, crumbLink(t('organization'), '#/employees')) +
-      `<div class="grid cols-2"><section class="card"><h2>${esc(label)}</h2>${rows.length ? `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr data-id="${r.id}"><td>${esc(r.name_en)}</td><td dir="rtl">${esc(r.name_ar)}</td><td class="actions"><button class="btn sm" data-me="${r.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-md="${r.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
-      <form class="card form-grid" id="mf2" style="align-content:start">${field(t('nameEn'), `<input name="nameEn" required>`, true)}${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}<div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('add'))}</button></div></form></div>`;
-    $('#mf2').onsubmit = async (e) => {
-      e.preventDefault();
-      try { await post(kind === 'branches' ? '/branches' : '/designations', formValues(e.target)); S.meta = await get('/meta'); toast(t('save') + ' ✓'); refresh(); } catch (err) { fail(err); }
-    };
-    $$('[data-me]', m).forEach((b) => { b.onclick = () => {
-      const r = rows.find((x) => x.id === Number(b.dataset.me));
-      if (!r) return;
-      const html = `<form id="mfe" class="form-grid">
-        ${field(t('nameEn'), `<input name="nameEn" required value="${esc(r.name_en)}">`, true)}
-        ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(r.name_ar)}">`)}
-        <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
-      modal(`${t('edit')}: ${r.name_en}`, html, { onMount: (ov, close) => {
-        $('#mfe', ov).onsubmit = async (e) => {
-          e.preventDefault();
-          try { await put(`/${kind}/${r.id}`, formValues(e.target)); S.meta = await get('/meta'); toast(t('save') + ' ✓'); close(); refresh(); } catch (err) { fail(err); }
-        };
-      }});
-    }; });
-    $$('[data-md]', m).forEach((b) => { b.onclick = async () => { const r = rows.find((x) => String(x.id) === b.dataset.md); if (!(await confirmAction(`${t('delete')} ${r ? r.name_en : ''}? ${t('cannotUndo')}`))) return; try { await del(`/${kind}/${b.dataset.md}`); S.meta = await get('/meta'); toast(t('deleted') + ' ✓'); refresh(); } catch (e) { fail(e); } }; });
-  };
-}

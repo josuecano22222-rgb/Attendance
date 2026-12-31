@@ -306,30 +306,32 @@ describe('audit UI invariants (static checks for the browser-observed defects)',
   });
 });
 
-describe('cargo first, then the name (designation before the person, everywhere)', () => {
-  test('monthly sheet rows carry the designation; the register table puts Designation before Name', () => {
+describe('Title first, then the full name (Title is the primary identifier, everywhere)', () => {
+  test('monthly sheet rows carry the Title; the register table puts Title before Name', () => {
     const { db, clock, emp } = setup();
-    const desig = db.prepare("INSERT INTO designations (name_en, name_ar) VALUES ('Engineer', 'مهندس')").run();
-    const e = emp({ designationId: Number(desig.lastInsertRowid) });
+    const e = emp({ title: 'Dr', firstName: 'Eve', lastName: 'Stone' });
     const sheet = monthlySheet(db, clock, { month: '2027-03' });
     const row = sheet.rows.find((r) => r.id === e.id);
-    assert.equal(row.designationEn, 'Engineer');
-    assert.equal(row.designationAr, 'مهندس');
-    const empInfo = new Map([[e.id, { name: 'Eve', surname: 'Stone', location: 'HQ', designation: 'Engineer', designationAr: 'مهندس' }]]);
+    assert.equal(row.title, 'Dr');
+    assert.equal(row.name, 'Eve Stone', 'the secondary full name is first + last name');
+    const empInfo = new Map([[e.id, { title: 'Dr', name: 'Eve', surname: 'Stone' }]]);
     const table = monthlyTable({ rows: [row] }, empInfo, 'en');
     const tableAr = monthlyTable({ rows: [row] }, empInfo, 'ar');
-    assert.deepEqual(tableAr.columns.slice(0, 5).map((c) => c.label), ['م', 'الموقع', 'المسمى الوظيفي', 'الاسم', 'العائلة'], 'register column names in Arabic');
-    assert.equal(tableAr.columns[36].label, 'الحضور (P)');
-    assert.equal(tableAr.rows[0][2].v, 'مهندس', 'Arabic designation value in Arabic mode');
-    assert.equal(table.columns[2].label, 'Designation');
-    assert.ok(table.columns.findIndex((c) => c.label === 'Designation') < table.columns.findIndex((c) => c.label === 'Name'), 'cargo column precedes the name column');
-    assert.equal(table.rows[0][2].v, 'Engineer');
-    assert.equal(table.rows[0][3].v, 'Eve');
+    assert.deepEqual(tableAr.columns.slice(0, 4).map((c) => c.label), ['م', 'اللقب', 'الاسم', 'العائلة'], 'register column names in Arabic');
+    assert.equal(tableAr.columns[35].label, 'الحضور (P)');
+    assert.equal(tableAr.rows[0][1].v, 'Dr', 'the Title value shows in both modes');
+    assert.equal(table.columns[1].label, 'Title');
+    assert.ok(table.columns.findIndex((c) => c.label === 'Title') < table.columns.findIndex((c) => c.label === 'Name'), 'Title column precedes the name column');
+    assert.equal(table.rows[0][1].v, 'Dr');
+    assert.equal(table.rows[0][2].v, 'Eve');
+    assert.equal(table.rows[0][3].v, 'Stone');
   });
-  test('frontend displays use the shared cargo-first label', () => {
+  test('frontend displays use the shared Title-first label', () => {
     const core = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'core.js'), 'utf8');
     assert.ok(core.includes('export const empLabel'), 'one shared employee label helper');
+    assert.ok(core.includes('e.title'), 'the Title leads the shared label');
     const att = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'pages-attendance.js'), 'utf8');
-    assert.ok(att.includes('sticky-col-cargo'), 'monthly sheet has its own cargo column');
+    assert.ok(att.includes('sticky-col-name'), 'monthly sheet has its sticky identity column');
+    assert.ok(!att.includes('sticky-col-cargo'), 'the old cargo column is gone');
   });
 });

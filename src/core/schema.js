@@ -7,18 +7,6 @@ CREATE TABLE settings (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE branches (
-  id INTEGER PRIMARY KEY,
-  name_en TEXT NOT NULL UNIQUE,
-  name_ar TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE designations (
-  id INTEGER PRIMARY KEY,
-  name_en TEXT NOT NULL UNIQUE,
-  name_ar TEXT NOT NULL DEFAULT ''
-);
-
 CREATE TABLE departments (
   id INTEGER PRIMARY KEY,
   name_en TEXT NOT NULL UNIQUE,
@@ -39,8 +27,6 @@ CREATE TABLE employees (
   full_name_ar TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Inactive','Suspended','On Notice','Left')),
   department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
-  branch_id INTEGER REFERENCES branches(id) ON DELETE SET NULL,
-  designation_id INTEGER REFERENCES designations(id) ON DELETE SET NULL,
   reports_to_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
   leave_approver_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
   joining_date TEXT NOT NULL,
@@ -341,5 +327,18 @@ CREATE INDEX idx_leave_type_departments_department ON leave_type_departments(dep
   if (hasColumn('leave_types', 'include_holidays')) db.exec('ALTER TABLE leave_types DROP COLUMN include_holidays');
   db.exec('DROP TABLE IF EXISTS holidays');
   db.exec('DROP TABLE IF EXISTS holiday_lists');
+},
+// v5: branches and job titles/designations are removed from the application entirely.
+// Existing databases lose the employee branch/designation columns and both master
+// tables (all other data is kept); fresh databases never get them (the v1 definitions
+// above no longer include them), so every step is conditional. An employee's primary
+// identifier is now the Title (اللقب); first/middle/last/family names form the full name.
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  if (hasColumn('employees', 'branch_id')) db.exec('ALTER TABLE employees DROP COLUMN branch_id');
+  if (hasColumn('employees', 'designation_id')) db.exec('ALTER TABLE employees DROP COLUMN designation_id');
+  db.exec('DROP TABLE IF EXISTS branches');
+  db.exec('DROP TABLE IF EXISTS designations');
 },
 ];

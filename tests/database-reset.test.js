@@ -7,7 +7,7 @@ import { peopleService } from '../src/services/people.js';
 import { createServer } from '../src/server.js';
 
 const APP_TABLES = [
-  'settings', 'branches', 'designations', 'departments', 'employees',
+  'settings', 'departments', 'employees',
   'leave_types', 'leave_policies', 'leave_policy_rows', 'leave_policy_assignments', 'leave_allocations',
   'leave_applications', 'leave_block_list', 'leave_ledger', 'attendance', 'audit_log', 'notifications',
   'email_outbox', 'leave_type_employees', 'leave_type_departments',
@@ -50,8 +50,13 @@ describe('database reset (Settings → Database → Erase all data)', () => {
     assert.equal(settings.timezone, 'Europe/Amsterdam');
     assert.equal(settings.employee_series_next, '1');
 
-    // Schema untouched: still v3, and id sequences restart at 1.
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    // Schema untouched: still v5, and id sequences restart at 1.
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+    for (const gone of ['branches', 'designations']) {
+      assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(gone), undefined, `${gone} table is gone`);
+    }
+    const empCols = db.prepare("SELECT name FROM pragma_table_info('employees')").all().map((r) => r.name);
+    assert.ok(!empCols.includes('branch_id') && !empCols.includes('designation_id'), 'employee branch/designation columns are gone');
     assert.equal(hasData(db), false);
     const fresh = peopleService.createDepartment(db, { nameEn: 'New Dept', nameAr: 'قسم جديد' });
     assert.equal(fresh.id, 1);

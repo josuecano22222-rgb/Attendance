@@ -1,6 +1,6 @@
 import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic, fmtDateTime, crumbLink, ensureApiToken } from './core.js';
 import { mountIcons } from './icons.js';
-import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments, pageSimpleMaster } from './pages-people.js';
+import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments } from './pages-people.js';
 import { pageAttendance, pageTool, pageMonthly, pageDailyAttendance } from './pages-attendance.js';
 import { enhanceTables } from './tables.js';
 import { pageLeaveList, pageLeaveNew, pageLedger, pageBulk, pagePolicies, pageLeaveTypes, pageBlock } from './pages-leave.js';
@@ -8,7 +8,7 @@ import { pageLeaveList, pageLeaveNew, pageLedger, pageBulk, pagePolicies, pageLe
 const NAV = [
   { group: 'attendance', items: [['dashboard', '#/dashboard', 'dashboard'], ['attendance', '#/attendance', 'clipboard'], ['attendanceTool', '#/attendance-tool', 'calendar-check'], ['dailyAttendance', '#/attendance/daily', 'clock-check'], ['monthlySheet', '#/reports/monthly', 'calendar-grid']] },
   { group: 'leave', items: [['leaveApplications', '#/leave', 'inbox'], ['newApplication', '#/leave/new', 'file-plus'], ['ledger', '#/leave/ledger', 'book'], ['bulkAllocation', '#/leave/bulk', 'layers'], ['policies', '#/leave/policies', 'shield'], ['leaveTypes', '#/leave/types', 'tag'], ['blockList', '#/leave/block', 'ban']] },
-  { group: 'employees', items: [['employees', '#/employees', 'users'], ['departments', '#/org/departments', 'building'], ['branches', '#/org/branches', 'pin'], ['designations', '#/org/designations', 'briefcase']] },
+  { group: 'employees', items: [['employees', '#/employees', 'users'], ['departments', '#/org/departments', 'building']] },
   { group: 'settings', items: [['settings', '#/settings', 'sliders']] },
 ];
 const GROUP_LABEL = { attendance: 'attendance', leave: 'leave', employees: 'employees', settings: 'settings' };
@@ -278,7 +278,7 @@ function resolve([a, b, c]) {
   if (a === 'employees' && !b) return pageEmployees;
   if (a === 'employees' && b) return (m, q) => pageEmployeeProfile(m, b, c);
   if (a === 'org') {
-    const map = { departments: pageDepartments, branches: pageSimpleMaster('branches'), designations: pageSimpleMaster('designations') };
+    const map = { departments: pageDepartments };
     return map[b] ?? null;
   }
   if (a === 'settings') return pageSettings;

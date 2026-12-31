@@ -3,6 +3,7 @@ import { bad } from '../core/errors.js';
 import { weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
 import { trackingStart } from './common.js';
 import { CODES, PRESENT_CODES } from '../core/statuses.js';
+import { fullName } from './people.js';
 
 /** Employee x day matrix for one month, built from the attendance records and the employee's calendar. */
 export function monthlySheet(db, clock, f) {
@@ -12,11 +13,10 @@ export function monthlySheet(db, clock, f) {
   const args = [to, from];
   if (f.status && f.status !== 'all') { where.push('e.status = ?'); args.push(f.status); }
   else if (!f.status) { where.push(`e.status IN ('Active','On Notice')`); }
-  for (const [key, col] of [['departmentId', 'department_id'], ['branchId', 'branch_id'], ['designationId', 'designation_id'], ['employeeId', 'id']]) {
+  for (const [key, col] of [['departmentId', 'department_id'], ['employeeId', 'id']]) {
     if (f[key]) { where.push(`e.${col} = ?`); args.push(Number(f[key])); }
   }
   const emps = db.prepare(`SELECT e.* FROM employees e WHERE ${where.join(' AND ')} ORDER BY e.employee_number`).all(...args);
-  const desigById = new Map(db.prepare('SELECT id, name_en, name_ar FROM designations').all().map((d) => [d.id, d]));
   const recs = db.prepare('SELECT * FROM attendance WHERE att_date BETWEEN ? AND ?').all(from, to);
   const byKey = new Map(recs.map((r) => [`${r.employee_id}|${r.att_date}`, r]));
   const days = dateRange(from, to);
@@ -44,7 +44,7 @@ export function monthlySheet(db, clock, f) {
       else if (code && code !== '' && code in totals) totals[code]++;
       return { date: d, code, attendanceId, leaveId };
     });
-    return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), designationEn: desigById.get(e.designation_id)?.name_en ?? '', designationAr: desigById.get(e.designation_id)?.name_ar ?? '', cells };
+    return { id: e.id, employee_number: e.employee_number, title: e.title ?? '', firstName: e.first_name, middleName: e.middle_name, lastName: e.last_name, familyName: e.family_name, name: fullName(e), cells };
   });
   return { month: f.month, from, to, days: days.map((d) => ({ date: d, weekday: weekday(d) })), rows, totals };
 }

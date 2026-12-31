@@ -7,25 +7,20 @@ import { peopleService } from '../src/services/people.js';
 const pub = (name) => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
 
 describe('employees experience: combined filters', () => {
-  test('designation, branch, marital, manager and joining-range filters combine', () => {
+  test('Title search, marital, manager and joining-range filters combine', () => {
     const { db, dept, mgr, emp } = setup();
-    const hq = peopleService.createBranch(db, { nameEn: 'Head Office' });
-    const remote = peopleService.createBranch(db, { nameEn: 'Remote' });
-    const analyst = peopleService.createDesignation(db, { nameEn: 'Analyst' });
-    const engineer = peopleService.createDesignation(db, { nameEn: 'Engineer' });
 
-    const a = emp({ firstName: 'Aya', lastName: 'One', designationId: analyst.id, branchId: hq.id, maritalStatus: 'Married', joiningDate: '2024-02-01' });
-    emp({ firstName: 'Ben', lastName: 'Two', designationId: analyst.id, branchId: remote.id, maritalStatus: 'Single', joiningDate: '2024-06-01' });
-    emp({ firstName: 'Cid', lastName: 'Three', designationId: engineer.id, branchId: hq.id, maritalStatus: 'Married', joiningDate: '2026-01-15' });
-    emp({ firstName: 'Dee', lastName: 'Four', designationId: analyst.id, branchId: hq.id, maritalStatus: 'Married', reportsToId: null, joiningDate: '2023-05-01' });
+    const a = emp({ title: 'Dr', firstName: 'Aya', lastName: 'One', maritalStatus: 'Married', joiningDate: '2024-02-01' });
+    emp({ firstName: 'Ben', lastName: 'Two', maritalStatus: 'Single', joiningDate: '2024-06-01' });
+    emp({ title: 'Ms', firstName: 'Cid', lastName: 'Three', maritalStatus: 'Married', joiningDate: '2026-01-15' });
+    emp({ title: 'Dr', firstName: 'Dee', lastName: 'Four', maritalStatus: 'Married', reportsToId: null, joiningDate: '2023-05-01' });
 
     const ids = (f) => peopleService.list(db, f).rows.map((r) => r.id);
     const has = (f, id) => ids(f).includes(id);
 
-    assert.ok(has({ designationId: analyst.id }, a.id));
-    assert.ok(!has({ designationId: analyst.id, branchId: remote.id }, a.id), 'branch narrows designation filter');
-    assert.ok(has({ designationId: analyst.id, branchId: hq.id, maritalStatus: 'Married' }, a.id));
-    assert.ok(!has({ designationId: analyst.id, branchId: hq.id, maritalStatus: 'Single' }, a.id), 'marital status narrows further');
+    assert.ok(has({ q: 'Dr' }, a.id), 'the Title is searchable as the primary identifier');
+    assert.ok(!has({ q: 'Dr', maritalStatus: 'Single' }, a.id), 'marital status narrows the Title search');
+    assert.ok(has({ q: 'Dr', maritalStatus: 'Married' }, a.id));
     // manager filter: mgr (Mona) manages a, Ben, Cid but not Dee
     assert.ok(has({ reportsToId: mgr.id }, a.id));
     assert.ok(!has({ reportsToId: mgr.id, joiningFrom: '2024-03-01' }, a.id), 'joining-from excludes earlier joiner');
@@ -115,9 +110,9 @@ describe('column-visibility panel: fixed three-column row grid', () => {
     const page = pub('pages-people.js');
     const at = page.indexOf('emp-table');
     const thBlock = page.slice(at, at + 700);
-    const keys = ['employeeId', 'designation', 'name', 'department', 'status', 'maritalStatus', 'joiningDate', 'branch', 'contactInfo'];
+    const keys = ['employeeId', 'name', 'department', 'status', 'maritalStatus', 'joiningDate', 'contactInfo'];
     const idx = keys.map((k) => thBlock.indexOf(`t('${k}')`));
-    assert.ok(idx.every((v) => v >= 0), 'all nine headers present');
+    assert.ok(idx.every((v) => v >= 0), 'all seven headers present');
     assert.ok(idx.every((v, i) => i === 0 || idx[i - 1] < v), 'columns in the specified order');
     assert.equal((thBlock.match(/data-lock/g) || []).length, 2, 'exactly Employee ID and Name are locked');
   });
@@ -127,7 +122,7 @@ describe('full name is derived, not entered', () => {
   test('Arabic full name auto-populates from parts; explicit Arabic survives edits', () => {
     const { db, emp } = setup();
     const a = emp({ firstName: 'Sara', middleName: 'Ali', lastName: 'Khalil' });
-    assert.equal(peopleService.get(db, a.id).full_name_ar, 'Sara Ali Khalil', 'derived from title/first/middle/last when omitted');
+    assert.equal(peopleService.get(db, a.id).full_name_ar, 'Sara Ali Khalil', 'derived from first/middle/last/family when omitted');
     const b = emp({ firstName: 'Ahmed', lastName: 'Ali', fullNameAr: 'أحمد علي' });
     assert.equal(peopleService.get(db, b.id).full_name_ar, 'أحمد علي', 'explicit Arabic-script name preserved');
 

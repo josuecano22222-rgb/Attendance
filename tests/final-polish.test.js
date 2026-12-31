@@ -73,12 +73,13 @@ describe('http api', () => {
       assert.equal(dash.json.cards.presentToday, 2, 'TA and L both count as present');
       assert.equal(dash.json.cards.unmarkedToday, 0);
 
-      const branch = (await req('POST', '/api/branches', { nameEn: 'Main' })).json;
-      assert.equal((await req('PUT', `/api/branches/${branch.id}`, { nameEn: 'Main Office', nameAr: 'الرئيسي' })).json.name_en, 'Main Office');
-      const used = (await req('POST', '/api/branches', { nameEn: 'Used' })).json;
-      await req('PUT', `/api/employees/${ann.id}`, { firstName: 'Ann', lastName: 'A', maritalStatus: 'Single', joiningDate: '2025-01-01', branchId: used.id, departmentId: dept.id, status: 'Active' });
-      assert.equal((await req('DELETE', `/api/branches/${used.id}`)).status, 409);
-      assert.equal((await req('DELETE', `/api/branches/${branch.id}`)).status, 200);
+      assert.equal((await req('POST', '/api/branches', { nameEn: 'Main' })).status, 404, 'branches are removed from the API');
+      assert.equal((await req('POST', '/api/designations', { nameEn: 'Manager' })).status, 404, 'job titles/designations are removed from the API');
+      await req('PUT', `/api/employees/${ann.id}`, { title: 'Dr', firstName: 'Ann', lastName: 'A', maritalStatus: 'Single', joiningDate: '2025-01-01', departmentId: dept.id, status: 'Active' });
+      assert.equal((await req('GET', `/api/employees/${ann.id}`)).json.title, 'Dr');
+      const metaNow = (await req('GET', '/api/meta')).json;
+      assert.equal('branches' in metaNow, false, 'meta carries no branch list');
+      assert.equal('designations' in metaNow, false, 'meta carries no designation list');
 
       const type = (await req('POST', '/api/leave-types', { nameEn: 'Annual2', maxLeavesPerPeriod: 30 })).json;
       const policy = (await req('POST', '/api/leave-policies', { name: 'Drafty', rows: [{ leaveTypeId: type.id, annual: 5, annualMarried: 7 }] })).json;

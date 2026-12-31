@@ -65,12 +65,13 @@ export function buildRoutes({ db, clock }) {
 
   add('GET', '/api/meta', () => ({
     departments: peopleService.listDepartments(db),
-    branches: peopleService.listBranches(db),
-    designations: peopleService.listDesignations(db),
     leaveTypes: leave.leaveTypeService.list(db),
     policies: leave.policyService.list(db),
     statuses: STATUSES,
-    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, full_name_ar, marital_status, department_id, status, leave_approver_id FROM employees ORDER BY first_name, last_name`).all(),
+    employees: db.prepare(`SELECT id, employee_number, title, first_name, middle_name, last_name, family_name,
+      replace(replace(trim(first_name || ' ' || middle_name || ' ' || last_name || ' ' || family_name), '  ', ' '), '  ', ' ') AS full_name,
+      COALESCE(NULLIF(full_name_ar, ''), replace(replace(trim(first_name || ' ' || middle_name || ' ' || last_name || ' ' || family_name), '  ', ' '), '  ', ' ')) AS full_name_ar,
+      marital_status, department_id, status, leave_approver_id FROM employees ORDER BY first_name, last_name`).all(),
     today: clock.today(),
     hasData: hasData(db),
   }));
@@ -126,14 +127,6 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/departments', (c) => peopleService.createDepartment(db, c.body));
   add('PUT', '/api/departments/:id', (c) => peopleService.updateDepartment(db, c.params.id, c.body));
   add('DELETE', '/api/departments/:id', (c) => peopleService.removeDepartment(db, c.params.id));
-  add('GET', '/api/branches', () => peopleService.listBranches(db));
-  add('POST', '/api/branches', (c) => peopleService.createBranch(db, c.body));
-  add('PUT', '/api/branches/:id', (c) => peopleService.updateBranch(db, c.params.id, c.body));
-  add('DELETE', '/api/branches/:id', (c) => peopleService.removeBranch(db, c.params.id));
-  add('GET', '/api/designations', () => peopleService.listDesignations(db));
-  add('POST', '/api/designations', (c) => peopleService.createDesignation(db, c.body));
-  add('PUT', '/api/designations/:id', (c) => peopleService.updateDesignation(db, c.params.id, c.body));
-  add('DELETE', '/api/designations/:id', (c) => peopleService.removeDesignation(db, c.params.id));
 
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
@@ -200,7 +193,7 @@ export function buildRoutes({ db, clock }) {
       const ar = opts.lang === 'ar';
       const cols = [
         { label: ar ? 'الرقم الوظيفي' : 'Employee ID', value: (r) => r.employee_number },
-        { label: ar ? 'المسمى الوظيفي' : 'Designation', value: (r) => (ar ? (r.designationAr ?? r.designationEn ?? '') : (r.designationEn ?? '')) },
+        { label: ar ? 'اللقب' : 'Title', value: (r) => r.title ?? '' },
         { label: ar ? 'الاسم' : 'Name', value: (r) => r.name },
       ];
       sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
@@ -209,14 +202,10 @@ export function buildRoutes({ db, clock }) {
         body: buildCsv({ columns: cols.map((x) => ({ label: x.label })), rows: sheet.rows.map((r) => cols.map((x) => x.value(r))), opts, today }),
       };
     }
-    const branchNames = new Map(db.prepare('SELECT id, name_en FROM branches').all().map((b) => [b.id, b.name_en]));
-    const desigNames = new Map(db.prepare('SELECT id, name_en, name_ar FROM designations').all().map((d) => [d.id, d]));
-    const empInfo = new Map(db.prepare('SELECT id, first_name, middle_name, last_name, family_name, branch_id, designation_id FROM employees').all().map((e) => [e.id, {
+    const empInfo = new Map(db.prepare('SELECT id, title, first_name, middle_name, last_name, family_name FROM employees').all().map((e) => [e.id, {
+      title: e.title ?? '',
       name: `${e.first_name} ${e.middle_name}`.trim(),
       surname: `${e.last_name} ${e.family_name}`.trim(),
-      location: e.branch_id ? (branchNames.get(e.branch_id) ?? '') : '',
-      designation: e.designation_id ? (desigNames.get(e.designation_id)?.name_en ?? '') : '',
-      designationAr: e.designation_id ? (desigNames.get(e.designation_id)?.name_ar ?? '') : '',
     }]));
     const built = await buildExport(format, {
       ...monthlyTable(sheet, empInfo, opts.lang), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
@@ -229,14 +218,14 @@ export function buildRoutes({ db, clock }) {
     const cols = {
       employees: [
         { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
-        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
         { labelEn: 'Name', labelAr: 'الاسم', value: 'full_name' }, { labelEn: 'Name (AR)', labelAr: 'الاسم بالعربية', value: 'full_name_ar' },
-        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' }, { labelEn: 'Branch', labelAr: 'الفرع', value: 'branch_en' },
+        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' },
         { labelEn: 'Status', labelAr: 'الحالة', value: 'status' }, { labelEn: 'Marital status', labelAr: 'الحالة الاجتماعية', value: 'marital_status' }, { labelEn: 'Joining date', labelAr: 'تاريخ التعيين', value: 'joining_date' }, { labelEn: 'Email', labelAr: 'البريد الإلكتروني', value: 'email' }, { labelEn: 'Phone', labelAr: 'الهاتف', value: 'phone' },
       ],
       attendance: [
         { labelEn: 'Date', labelAr: 'التاريخ', value: 'att_date' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
-        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
         { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
         { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' }, { labelEn: 'Status', labelAr: 'الحالة', value: 'status' },
         { labelEn: 'Status name', labelAr: 'اسم الحالة', value: (r, ar) => STATUSES.find((s) => s.code === r.status)?.[ar ? 'ar' : 'en'] ?? r.status },
@@ -244,7 +233,7 @@ export function buildRoutes({ db, clock }) {
       ],
       'leave-applications': [
         { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
-        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
         { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
         { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
         { labelEn: 'Half day', labelAr: 'نصف يوم', value: (r) => (r.half_day ? r.half_day_date : '') }, { labelEn: 'Days', labelAr: 'الأيام', value: 'total_days' },
@@ -252,7 +241,7 @@ export function buildRoutes({ db, clock }) {
       ],
       ledger: [
         { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
-        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
         { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
         { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
         { labelEn: 'Leaves', labelAr: 'أيام الإجازة', value: 'leaves' }, { labelEn: 'Transaction', labelAr: 'نوع الحركة', value: 'transaction_type' }, { labelEn: 'Running balance', labelAr: 'الرصيد المتراكم', value: 'running_balance' },

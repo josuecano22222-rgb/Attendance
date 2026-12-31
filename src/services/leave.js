@@ -2,6 +2,7 @@ import { transaction, audit, getSetting, queueEmail, notify } from './common.js'
 import { isDate, addDays, dateRange, daysBetween, weekday } from '../core/dates.js';
 import { bad, conflict, notFound } from '../core/errors.js';
 import { PRESENT_CODES, statusLabel } from '../core/statuses.js';
+import { fullName, employeeLabel } from './people.js';
 
 export const ACTIVE_EMPLOYEE = ['Active', 'On Notice'];
 const floorHalf = (n) => Math.floor(n * 2) / 2;
@@ -128,9 +129,9 @@ function assignedNames(db, table, ids, label) {
   if (!db || !ids?.length) return '';
   const marks = ids.map(() => '?').join(',');
   const rows = table === 'employees'
-    ? db.prepare(`SELECT first_name, last_name FROM employees WHERE id IN (${marks})`).all(...ids)
+    ? db.prepare(`SELECT title, first_name, middle_name, last_name, family_name FROM employees WHERE id IN (${marks})`).all(...ids)
     : db.prepare(`SELECT name_en FROM departments WHERE id IN (${marks})`).all(...ids);
-  return rows.map((r) => (label === 'employee' ? `${r.first_name} ${r.last_name}`.trim() : r.name_en)).filter(Boolean).join(', ');
+  return rows.map((r) => (label === 'employee' ? employeeLabel(r) : r.name_en)).filter(Boolean).join(', ');
 }
 
 /**
@@ -426,8 +427,8 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   } else if (approverId === emp.id && getSetting(db, 'leave_prohibit_self_approval') === '1') {
     errors.push('Self-approval is not allowed');
   } else if (assignedApproverId && approverId !== assignedApproverId) {
-    const assigned = db.prepare('SELECT first_name, last_name FROM employees WHERE id = ?').get(assignedApproverId);
-    const who = assigned ? `${assigned.first_name} ${assigned.last_name}`.trim() : 'the assigned approver';
+    const assigned = db.prepare('SELECT title, first_name, middle_name, last_name, family_name FROM employees WHERE id = ?').get(assignedApproverId);
+    const who = assigned ? employeeLabel(assigned) : 'the assigned approver';
     errors.push(`Only the assigned approver (${who}) can decide this application`);
   }
 
@@ -567,7 +568,7 @@ function assertDecidable(db, app, approverId) {
   const expected = app.approver_id ?? resolveApprover(db, emp);
   if (expected && approverId !== expected) {
     const assigned = getEmployee(db, expected);
-    throw bad(`Only the assigned approver (${assigned.first_name} ${assigned.last_name}`.trim() + ') can decide this application');
+    throw bad(`Only the assigned approver (${employeeLabel(assigned)}) can decide this application`);
   }
 }
 
@@ -668,14 +669,16 @@ export function listApplications(db, f = {}) {
   if (f.to) { where.push('a.from_date <= ?'); args.push(f.to); }
   if (f.departmentId) { where.push('e.department_id = ?'); args.push(Number(f.departmentId)); }
   return db.prepare(
-    `SELECT a.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name, e.department_id, e.designation_id,
-            dg.name_en AS designation_en, dg.name_ar AS designation_ar,
-            t.name_en AS type_en, t.name_ar AS type_ar, t.color, ap.first_name || ' ' || ap.last_name AS approver_name
+    `SELECT a.*, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
+            replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS employee_name, e.department_id,
+            t.name_en AS type_en, t.name_ar AS type_ar, t.color,
+            ap.title AS approver_title,
+            CASE WHEN trim(COALESCE(ap.title, '')) <> '' THEN trim(ap.title) || ' \u00b7 ' || replace(replace(trim(ap.first_name || ' ' || ap.middle_name || ' ' || ap.last_name || ' ' || ap.family_name), '  ', ' '), '  ', ' ')
+                 ELSE replace(replace(trim(ap.first_name || ' ' || ap.middle_name || ' ' || ap.last_name || ' ' || ap.family_name), '  ', ' '), '  ', ' ') END AS approver_name
      FROM leave_applications a
      JOIN employees e ON e.id = a.employee_id
      JOIN leave_types t ON t.id = a.leave_type_id
      LEFT JOIN employees ap ON ap.id = a.approver_id
-     LEFT JOIN designations dg ON dg.id = e.designation_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY a.from_date DESC, a.id DESC LIMIT 1000`,
   ).all(...args);
@@ -996,9 +999,9 @@ function assertNoAllocationOverlap(db, { employeeId, leaveTypeId, fromDate, toDa
   const emp = getEmployee(db, employeeId);
   const type = getLeaveType(db, leaveTypeId);
   if (c.kind === 'allocation') {
-    throw conflict(`${emp.first_name} ${emp.last_name} already has a ${type.name_en} allocation for an overlapping period (allocation #${c.id}, ${c.fromDate} to ${c.toDate})`);
+    throw conflict(`${employeeLabel(emp)} already has a ${type.name_en} allocation for an overlapping period (allocation #${c.id}, ${c.fromDate} to ${c.toDate})`);
   }
-  throw conflict(`${emp.first_name} ${emp.last_name} already has a policy allocation for ${type.name_en} in an overlapping period (assignment #${c.id}, ${c.fromDate} to ${c.toDate})`);
+  throw conflict(`${employeeLabel(emp)} already has a policy allocation for ${type.name_en} in an overlapping period (assignment #${c.id}, ${c.fromDate} to ${c.toDate})`);
 }
 
 function insertAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate, leaves, policyAssignmentId = null }) {
@@ -1101,8 +1104,6 @@ export function eligibleForBulk(db, mode, f) {
   const where = [`e.status IN ('Active','On Notice')`, 'e.joining_date <= ?', '(e.relieving_date IS NULL OR e.relieving_date >= ?)'];
   const args = [f.toDate, f.fromDate];
   if (f.departmentId) { where.push('e.department_id = ?'); args.push(Number(f.departmentId)); }
-  if (f.branchId) { where.push('e.branch_id = ?'); args.push(Number(f.branchId)); }
-  if (f.designationId) { where.push('e.designation_id = ?'); args.push(Number(f.designationId)); }
   const emps = db.prepare(`SELECT e.* FROM employees e WHERE ${where.join(' AND ')} ORDER BY e.employee_number`).all(...args);
   const eligible = [];
   const skipped = [];
@@ -1114,7 +1115,7 @@ export function eligibleForBulk(db, mode, f) {
       ? (db.prepare(`SELECT id FROM leave_policy_assignments WHERE employee_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`).get(e.id, f.toDate, f.fromDate)
         || policyTypeIds.map((tid) => allocationConflict(db, { employeeId: e.id, leaveTypeId: tid, fromDate: f.fromDate, toDate: f.toDate })).find(Boolean))
       : db.prepare(`SELECT id FROM leave_allocations WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ?`).get(e.id, Number(f.leaveTypeId), f.toDate, f.fromDate);
-    if (taken) skipped.push({ id: e.id, employee_number: e.employee_number, designation_id: e.designation_id, name: `${e.first_name} ${e.last_name}`.trim(), reason: 'Already has an allocation for this period' });
+    if (taken) skipped.push({ id: e.id, employee_number: e.employee_number, title: e.title ?? '', name: fullName(e), reason: 'Already has an allocation for this period' });
     else eligible.push(e);
   }
   return { eligible, skipped };
@@ -1128,7 +1129,7 @@ export function bulkPreview(db, f) {
     const { eligible, skipped } = eligibleForBulk(db, 'policy', f);
     const rows = eligible.map((e) => {
       const plan = policyPlan(db, e, policy, f.fromDate, f.toDate);
-      return { id: e.id, employee_number: e.employee_number, designation_id: e.designation_id, name: `${e.first_name} ${e.last_name}`.trim(), start: plan.start, prorated: plan.prorated, amounts: plan.rows, skippedTypes: plan.skipped };
+      return { id: e.id, employee_number: e.employee_number, title: e.title ?? '', name: fullName(e), start: plan.start, prorated: plan.prorated, amounts: plan.rows, skippedTypes: plan.skipped };
     });
     return { mode: 'policy', rows, skipped };
   }
@@ -1141,8 +1142,8 @@ export function bulkPreview(db, f) {
     const rows = [];
     for (const e of eligible) {
       const eligError = leaveTypeEligibilityError(db, e, type);
-      if (eligError) skipped.push({ id: e.id, employee_number: e.employee_number, designation_id: e.designation_id, name: `${e.first_name} ${e.last_name}`.trim(), reason: eligError });
-      else rows.push({ id: e.id, employee_number: e.employee_number, designation_id: e.designation_id, name: `${e.first_name} ${e.last_name}`.trim(), amounts: [{ leaveTypeId: type.id, amount: days }] });
+      if (eligError) skipped.push({ id: e.id, employee_number: e.employee_number, title: e.title ?? '', name: fullName(e), reason: eligError });
+      else rows.push({ id: e.id, employee_number: e.employee_number, title: e.title ?? '', name: fullName(e), amounts: [{ leaveTypeId: type.id, amount: days }] });
     }
     return { mode: 'type', rows, skipped };
   }
@@ -1174,12 +1175,11 @@ export function bulkCommit(db, clock, f) {
 // ---------- ledger and block list ----------
 export function ledgerRows(db, f = {}) {
   const all = db.prepare(
-    `SELECT l.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name,
-            dg.name_en AS designation_en, dg.name_ar AS designation_ar,
+    `SELECT l.*, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
+            replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS employee_name,
             t.name_en AS type_en, t.name_ar AS type_ar
      FROM leave_ledger l
      JOIN employees e ON e.id = l.employee_id
-     LEFT JOIN designations dg ON dg.id = e.designation_id
      JOIN leave_types t ON t.id = l.leave_type_id
      ORDER BY l.id`,
   ).all();
@@ -1228,13 +1228,12 @@ export const blockListService = {
 
 export function listAssignments(db) {
   return db.prepare(
-    `SELECT a.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name, p.name AS policy_name,
-            dg.name_en AS designation_en, dg.name_ar AS designation_ar,
+    `SELECT a.*, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
+            replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS employee_name, p.name AS policy_name,
             (SELECT COUNT(*) FROM leave_allocations al WHERE al.policy_assignment_id = a.id AND al.status = 'Submitted') AS allocation_count
      FROM leave_policy_assignments a
      JOIN employees e ON e.id = a.employee_id
      JOIN leave_policies p ON p.id = a.policy_id
-     LEFT JOIN designations dg ON dg.id = e.designation_id
      ORDER BY a.id DESC LIMIT 500`,
   ).all();
 }

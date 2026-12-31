@@ -13,8 +13,6 @@ export function seedDemo(db, clock) {
     const ops = dep('Operations', 'العمليات');
     const fin = dep('Finance', 'المالية');
     const it = dep('IT', 'تقنية المعلومات');
-    const branch = peopleService.createBranch(db, { nameEn: 'Head Office', nameAr: 'المكتب الرئيسي' });
-    const desig = ['Manager', 'Specialist', 'Analyst'].map((n, i) => peopleService.createDesignation(db, { nameEn: n, nameAr: ['مدير', 'أخصائي', 'محلل'][i] }));
     const people = [
       ['Ada', 'Admin', 'Operations', 'Married'],
       ['Omar', 'Rahman', 'Operations', 'Single'],
@@ -25,16 +23,15 @@ export function seedDemo(db, clock) {
     for (const [first, last, deptEn, maritalStatus] of people) {
       const dept = db.prepare('SELECT id FROM departments WHERE name_en = ?').get(deptEn).id;
       created.push(peopleService.create(db, {
-        firstName: first, lastName: last, maritalStatus, departmentId: dept, branchId: branch.id,
-        designationId: desig[created.length % 3].id, joiningDate: '2026-01-05',
+        firstName: first, lastName: last, maritalStatus, departmentId: dept, joiningDate: '2026-01-05',
         email: `${first.toLowerCase()}.${last.toLowerCase()}@example.com`, phone: '',
       }));
     }
     // A reporting line: the first employee manages the others.
     for (const e of created.slice(1)) {
       peopleService.update(db, e.id, {
-        firstName: e.first_name, lastName: e.last_name, maritalStatus: e.marital_status, departmentId: e.department_id, branchId: e.branch_id,
-        designationId: e.designation_id, joiningDate: e.joining_date, email: e.email,
+        title: e.title, firstName: e.first_name, middleName: e.middle_name, lastName: e.last_name, familyName: e.family_name,
+        maritalStatus: e.marital_status, departmentId: e.department_id, joiningDate: e.joining_date, email: e.email,
         phone: e.phone, status: 'Active', reportsToId: created[0].id,
       });
     }

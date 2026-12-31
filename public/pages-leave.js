@@ -181,8 +181,6 @@ export async function pageBulk(m) {
           ${field(t('from'), `<input type="date" name="fromDate" value="${yr}-01-01" required>`, true)}
           ${field(t('to'), `<input type="date" name="toDate" value="${yr}-12-31" required>`, true)}
           ${field(t('department'), `<select name="departmentId">${opts(S.meta.departments, 'id', deptName, '', t('allDepartments'))}</select>`)}
-          ${field(t('branch'), `<select name="branchId">${opts(S.meta.branches, 'id', (r) => pick(r.name_en, r.name_ar), '', '—')}</select>`)}
-          ${field(t('designation'), `<select name="designationId">${opts(S.meta.designations, 'id', (r) => pick(r.name_en, r.name_ar), '', '—')}</select>`)}
         </div>
         <div class="row" style="justify-content:flex-end"><button class="btn" type="submit">${esc(t('preview'))}</button></div>
       </form>
@@ -194,7 +192,7 @@ export async function pageBulk(m) {
   $('#bf').onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
-    const body = { mode: v.mode, policyId: v.policyId ? Number(v.policyId) : null, leaveTypeId: v.leaveTypeId ? Number(v.leaveTypeId) : null, days: v.days, fromDate: v.fromDate, toDate: v.toDate, departmentId: v.departmentId ? Number(v.departmentId) : null, branchId: v.branchId ? Number(v.branchId) : null, designationId: v.designationId ? Number(v.designationId) : null };
+    const body = { mode: v.mode, policyId: v.policyId ? Number(v.policyId) : null, leaveTypeId: v.leaveTypeId ? Number(v.leaveTypeId) : null, days: v.days, fromDate: v.fromDate, toDate: v.toDate, departmentId: v.departmentId ? Number(v.departmentId) : null };
     try {
       const p = await post('/leave-bulk/preview', body);
       const res = $('#bres');

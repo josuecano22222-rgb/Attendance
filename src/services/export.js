@@ -1,5 +1,5 @@
 // Export builders: CSV (with customizable header/footer lines), Excel (.xlsx) and PDF.
-// Monthly attendance uses the classic register layout: title band, No. | Location |
+// Monthly attendance uses the classic register layout: title band, No. | Title |
 // Name | Surname | days 1-31 | per-code count columns (P, L, A, FP, HA, HP, LV, S, TA, TC).
 import fs from 'node:fs';
 import ExcelJS from 'exceljs';
@@ -433,14 +433,13 @@ const FILL_BLUE = 'DDEBF7';
 
 /**
  * Builds the register grid from a monthlySheet result.
- * empInfo: Map employeeId -> { name, surname, location }.
+ * empInfo: Map employeeId -> { title, name, surname }.
  */
 export function monthlyTable(sheet, empInfo, lang = 'ar') {
   const ar = lang === 'ar';
   const columns = [
     { label: ar ? 'م' : 'No.', width: 5 },
-    { label: ar ? 'الموقع' : 'Location', width: 15 },
-    { label: ar ? 'المسمى الوظيفي' : 'Designation', width: 15 },
+    { label: ar ? 'اللقب' : 'Title', width: 15 },
     { label: ar ? 'الاسم' : 'Name', width: 17 },
     { label: ar ? 'العائلة' : 'Surname', width: 17 },
     ...Array.from({ length: 31 }, (_, i) => ({ label: String(i + 1), width: 4.4 })),
@@ -452,8 +451,7 @@ export function monthlyTable(sheet, empInfo, lang = 'ar') {
     for (const c of r.cells) if (CODE_SET.has(c.code)) counts[c.code] = (counts[c.code] ?? 0) + 1;
     return [
       { v: idx + 1, fill: FILL_BLUE, align: 'center' },
-      { v: info.location ?? '', fill: FILL_PEACH },
-      { v: ar ? (info.designationAr ?? r.designationAr ?? info.designation ?? r.designationEn ?? '') : (info.designation ?? r.designationEn ?? ''), fill: FILL_PEACH },
+      { v: info.title ?? r.title ?? '', fill: FILL_PEACH },
       { v: info.name ?? r.name, fill: FILL_PEACH },
       { v: info.surname ?? '', fill: FILL_PEACH },
       ...Array.from({ length: 31 }, (_, i) => {
