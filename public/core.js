@@ -74,6 +74,51 @@ export function activityText(action, detailRaw) {
 export const cappedNotice = (n) => `<div class="notice warn" style="margin-bottom:12px">${esc(t('resultsCapped').replace('{n}', String(n)))}</div>`;
 export const crumbLink = (label, href) => `<a href="${esc(href)}">${esc(label)}</a>`;
 export const wkName = (i) => t('weekdayNames').split(',')[i];
+/** Full weekday name, e.g. "Saturday" / "السبت" (i = 0..6, 0 = Sunday). */
+export const wkLong = (i) => t('weekdayLong').split(',')[i] ?? wkName(i) ?? '';
+/** Full weekday name for a YYYY-MM-DD date, or '' when the date is missing/invalid. */
+export const dayNameFor = (dateStr) => {
+  const s = String(dateStr ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+  const d = new Date(s + 'T00:00:00Z');
+  if (Number.isNaN(d.getTime())) return '';
+  return wkLong(d.getUTCDay());
+};
+/**
+ * Day-of-week readout next to every date field: wraps each input[type=date] in
+ * .date-day and shows the weekday name as soon as a date is selected.
+ * Idempotent — safe to call after every render, modal, or value change.
+ */
+export function syncDateLabels(root = document) {
+  const scope = root?.querySelectorAll ? root : document;
+  scope.querySelectorAll('input[type="date"]').forEach((inp) => {
+    let box = inp.closest('.date-day');
+    if (!box) {
+      box = document.createElement('span');
+      box.className = 'date-day';
+      inp.parentNode.insertBefore(box, inp);
+      box.appendChild(inp);
+      const tag = document.createElement('span');
+      tag.className = 'wk-day';
+      tag.setAttribute('data-wk-for', inp.name || inp.id || '');
+      tag.setAttribute('aria-live', 'polite');
+      box.appendChild(tag);
+    }
+    const tag = box.querySelector('.wk-day');
+    const name = dayNameFor(inp.value);
+    if (tag) {
+      tag.textContent = name;
+      tag.hidden = !name;
+    }
+  });
+}
+if (typeof document !== 'undefined') {
+  const resync = () => { try { syncDateLabels(document); } catch { /* keep UI responsive */ } };
+  document.addEventListener('input', (e) => { if (e.target?.type === 'date') resync(); }, true);
+  document.addEventListener('change', (e) => { if (e.target?.type === 'date') resync(); }, true);
+  // Programmatic fills (edit forms) do not fire input events: catch them on the next tick after a click.
+  document.addEventListener('click', () => { setTimeout(resync, 0); }, true);
+}
 export const addDay = (s) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 export const qs = (obj) => new URLSearchParams(Object.entries(obj).filter(([, v]) => v !== '' && v != null)).toString();
 
@@ -152,6 +197,7 @@ export function modal(title, html, { wide = false, onMount, footer = '', confirm
     <div class="body">${html}</div>${footer ? `<footer>${footer}</footer>` : ''}</div>`;
   const previouslyFocused = document.activeElement;
   document.body.append(ov);
+  syncDateLabels(ov);
   const focusables = () => [...ov.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')]
     .filter((el) => el.getClientRects().length > 0);
   const close = async (force = false) => {
@@ -178,6 +224,7 @@ export function modal(title, html, { wide = false, onMount, footer = '', confirm
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
   onMount?.(ov, close);
+  syncDateLabels(ov);
   ov.querySelector('input,select,textarea')?.focus();
   return { el: ov, close };
 }

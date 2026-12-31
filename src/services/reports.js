@@ -74,11 +74,15 @@ export function dashboard(db, clock) {
   // active employees with no attendance row at all today.
   const markedEmployees = db.prepare('SELECT COUNT(DISTINCT employee_id) n FROM attendance WHERE att_date = ?').get(today).n;
   const onLeaveToday = db.prepare(
-    `SELECT COUNT(DISTINCT employee_id) n FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?`,
-  ).get(today, today).n;
+    `SELECT COUNT(DISTINCT employee_id) n FROM (
+       SELECT employee_id FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?
+       UNION SELECT employee_id FROM attendance WHERE att_date = ? AND status IN ('LV','HP'))`,
+  ).get(today, today, today).n;
   const onLeaveMonth = db.prepare(
-    `SELECT COUNT(DISTINCT employee_id) n FROM leave_applications WHERE status = 'Approved' AND to_date >= ? AND from_date <= ?`,
-  ).get(mFrom, mTo).n;
+    `SELECT COUNT(DISTINCT employee_id) n FROM (
+       SELECT employee_id FROM leave_applications WHERE status = 'Approved' AND to_date >= ? AND from_date <= ?
+       UNION SELECT employee_id FROM attendance WHERE att_date BETWEEN ? AND ? AND status IN ('LV','HP'))`,
+  ).get(mFrom, mTo, mFrom, mTo).n;
   const pendingLeave = db.prepare(`SELECT COUNT(*) n FROM leave_applications WHERE status = 'Open'`).get().n;
   const trend = [];
   for (let i = 13; i >= 0; i--) {
@@ -222,8 +226,10 @@ export function insights(db, clock) {
       absentToday: rangeCount(['A'], today, today),
       halfToday: rangeCount(INSIGHT_CATEGORIES.half, today, today),
       onLeaveToday: db.prepare(
-        `SELECT COUNT(DISTINCT employee_id) n FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?`,
-      ).get(today, today).n,
+        `SELECT COUNT(DISTINCT employee_id) n FROM (
+           SELECT employee_id FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?
+           UNION SELECT employee_id FROM attendance WHERE att_date = ? AND status IN ('LV','HP'))`,
+      ).get(today, today, today).n,
       pendingLeave: db.prepare(`SELECT COUNT(*) n FROM leave_applications WHERE status = 'Open'`).get().n,
       compCreditsAvailable: db.prepare('SELECT COUNT(*) n FROM employee_comp_credits WHERE used_days < days').get().n,
       compCreditsEarned30: db.prepare('SELECT COUNT(*) n FROM employee_comp_credits WHERE earned_date >= ?').get(from30).n,

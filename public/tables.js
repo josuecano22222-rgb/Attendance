@@ -2,7 +2,7 @@
 // row and bulk selection, CSV export, and view / edit / delete actions.
 // A table opts in by sitting in a .table-wrap. Tables with a checkbox of their own are left alone.
 // Wrappers may declare data-api="/employees" (enables delete and bulk edit) and rows data-id="12".
-import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic, confirmAction, ensureApiToken } from './core.js';
+import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic, confirmAction, ensureApiToken, syncDateLabels } from './core.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'];
@@ -485,6 +485,7 @@ function enhanceSheetSelection(wrap) {
 }
 
 export function enhanceTables(root) {
+  try { syncDateLabels(document); } catch { /* date day labels are optional */ }
   $$('.table-wrap', root).forEach((wrap, i) => {
     if (wrap.dataset.tt) return;
     if (wrap.classList.contains('sheet')) { try { enhanceSheetSelection(wrap); } catch (e) { console.warn('sheet selection skipped', e); } return; }

@@ -2,7 +2,7 @@
 
 Attendance tracking, leave management and monthly sheets. It runs as a **web app** (Node 22+) and as a **desktop app** (Electron), in English and Arabic (RTL). Data is stored locally in SQLite. Nothing is sent over the network.
 
-The **monthly attendance register** export follows the classic attendance-sheet layout: a right-to-left register with `No.`, `Title`, `Name`, `Surname`, one column per day of the month, and ten summary count columns (Attendance, Late, Absence, Full-Day Permission, Half-Day Absence, Half-Day Permission, Leave, Sick, Assignment, Training) with vertical headers — in Excel, PDF or CSV, with your customizable header/footer.
+**Version 2.1.0** — [day names beside every date field](#attendance-codes), [customisable sidebar tabs (hide / show / reorder)](#sidebar-tabs-you-control-v21), and [leave (`LV`) that can be recorded straight on the attendance record without a leave request](#attendance-codes).
 
 **Importing data:** the Employees and Departments pages offer an advanced import for CSV or Excel (.xlsx) files — column headers are auto-mapped from English or Arabic names (and can be adjusted), every row is validated and previewed with per-row errors before anything is written, missing departments can be created on the fly, managers and department heads are linked by Employee ID even when they appear later in the file, and existing employees can be updated by Employee ID instead of duplicated. A template file downloads from the same dialog.
 
@@ -51,12 +51,18 @@ One record per employee per day, using these codes (cause shown in the app's sta
 | `FP` | Full Permission | Authorised full-day permission |
 | `HA` | Half Absent | Half present, half absent |
 | `HP` | Half Day Leave | Written by a half-day leave application; can also be marked by hand |
-| `LV` | On Leave | Written **only** by an approved leave application, never by hand |
+| `LV` | On Leave | Written by an approved leave application, **or** marked directly on the attendance record (see below) |
 | `S` | Sick | |
 | `TA` | On Assignment | Present on duty away from the office |
 | `TC` | Training Course | Present at training |
 
 `P`, `L`, `TA` and `TC` count as present — for the dashboard and for the rule that leave cannot cover a worked day. Weekly offs warn before a manual record is saved on them (confirm to override), future dates are blocked unless enabled in Settings, and backdating is limited by Settings.
+
+**Leave without a leave request (v2.1):** `LV` can now be marked by hand from every attendance surface — the attendance register's edit dialog, the bulk **Mark attendance** dialog, the Attendance Tool and the date-range marker. Recording leave directly needs **no leave application** and writes **no leave-ledger debit**: the record stays a normal manual record (`leave_application_id` stays empty, so it can be edited or deleted like any other), it counts as a recorded leave day in Daily attendance, the department/employee summaries and the dashboard's *On leave today / this month* cards, and the leave ledger, policies and balances are untouched. Approved leave applications keep working exactly as before: they still write `LV`/`HP` and post the ledger debit, and cancellation still reverses both.
+
+**Day names next to every date field (v2.1):** choosing a date in *any* date input (attendance filters, mark dialog, leave applications, block list, bulk allocation, employee forms, employee profile planners, settings) shows the full weekday beside the field — Saturday, Sunday, Monday … — in English or Arabic (الأحد … السبت) following the interface language. The readout updates as soon as the date changes, clears when the date is cleared, and is also refreshed after every page render, dialog and programmatic value fill.
+
+**Sidebar tabs you control (v2.1):** Settings → **Sidebar** lists every navigation tab with a show/hide checkbox, up/down buttons and drag-to-reorder. Hidden tabs are removed from the sidebar but stay reachable from the Ctrl+K palette and by URL, the chosen order drives both the sidebar and the palette, group headings follow the order, and a **Restore defaults** button puts everything back. *Start with the sidebar collapsed to icons* is available on the same card. Preferences are stored per device in the browser (`localStorage`, key `att.sideNav`), so no database migration is needed.
 
 ## Leave
 
@@ -86,9 +92,10 @@ Databases are migrated automatically on startup (`PRAGMA user_version`). Version
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (183 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
+    npm test     # Node 22 built-in test runner (194 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
                  # marital rules, leave-type audiences, database reset, the ten codes,
-                 # the v1→v2 migration, the HTTP API, sign-in/roles and the audit-remediation regressions)
+                 # the v1→v2 migration, the HTTP API, sign-in/roles, the audit-remediation regressions,
+                 # plus v2.1: weekday names next to dates, sidebar preferences and direct LV on attendance)
 
 ## Status and placeholders
 

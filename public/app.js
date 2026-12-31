@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic, fmtDateTime, crumbLink, ensureApiToken } from './core.js';
+import { S, $, $$, t, esc, norm, get, put, post, toast, fail, modal, formValues, opts, field, empty, head, parseHash, refresh, pick, empName, statusText, ic, fmtDateTime, crumbLink, ensureApiToken, syncDateLabels } from './core.js';
 import { mountIcons } from './icons.js';
 import { pageDashboard, pageEmployees, pageEmployeeProfile, pageDepartments } from './pages-people.js';
 import { pageAttendance, pageTool, pageMonthly, pageDailyAttendance } from './pages-attendance.js';
@@ -12,6 +12,53 @@ const NAV = [
   { group: 'settings', items: [['settings', '#/settings', 'sliders']] },
 ];
 const GROUP_LABEL = { attendance: 'attendance', leave: 'leave', employees: 'employees', settings: 'settings' };
+// Every tab in its default order; the sidebar preferences (hide / show / reorder) are per device.
+const NAV_ITEMS = NAV.flatMap((g) => g.items.map(([key, href, ico]) => ({ key, href, ico, group: g.group })));
+const NAV_KEY = 'att.sideNav';
+
+function readNavPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NAV_KEY) || '{}');
+    const known = new Set(NAV_ITEMS.map((x) => x.key));
+    return {
+      hidden: Array.isArray(raw.hidden) ? [...new Set(raw.hidden.filter((k) => known.has(k)))] : [],
+      order: Array.isArray(raw.order) ? [...new Set(raw.order.filter((k) => known.has(k)))] : [],
+      startRail: raw.startRail === true,
+    };
+  } catch { return { hidden: [], order: [], startRail: false }; }
+}
+function writeNavPrefs(prefs) {
+  try { localStorage.setItem(NAV_KEY, JSON.stringify(prefs)); } catch { /* storage unavailable */ }
+}
+/** Items in the saved order (unknown/new tabs are appended in their default place). */
+function orderedNavItems(prefs = readNavPrefs()) {
+  const byKey = new Map(NAV_ITEMS.map((x) => [x.key, x]));
+  const items = prefs.order.map((k) => byKey.get(k)).filter(Boolean);
+  const seen = new Set(items.map((x) => x.key));
+  for (const x of NAV_ITEMS) if (!seen.has(x.key)) items.push(x);
+  return items;
+}
+/** Sidebar markup for the current preferences: hidden tabs are left out, groups stay labelled. */
+function navHtml() {
+  const prefs = readNavPrefs();
+  const hidden = new Set(prefs.hidden);
+  const visible = orderedNavItems(prefs).filter((x) => !hidden.has(x.key));
+  let out = '';
+  const labelled = new Set();
+  for (const it of visible) {
+    if (!labelled.has(it.group)) {
+      labelled.add(it.group);
+      out += `<div class="nav-label">${esc(t(GROUP_LABEL[it.group]))}</div>`;
+    }
+    out += `<a href="${it.href}" data-href="${it.href}" aria-label="${esc(t(it.key))}" data-tip="${esc(t(it.key))}" data-tip-pos="side"><span class="ico" aria-hidden="true">${ic(it.ico)}</span><span class="nav-text">${esc(t(it.key))}</span></a>`;
+  }
+  return out;
+}
+/** Redraws the sidebar in place (used by the Sidebar settings card). */
+function renderNav() {
+  const nav = $('.nav');
+  if (nav) nav.innerHTML = navHtml();
+}
 
 function applyLook() {
   document.documentElement.lang = S.lang;
@@ -25,16 +72,13 @@ function applyLook() {
 
 function renderShell() {
   applyLook();
-  let rail = window.innerWidth < 1100; // labelled sidebar on wide screens, rail on narrow
+  let rail = window.innerWidth < 1100 || readNavPrefs().startRail; // labelled sidebar on wide screens, rail on narrow
   try { const savedSide = localStorage.getItem('att.side'); if (savedSide) rail = savedSide !== 'full'; } catch { /* storage unavailable */ }
   $('#app').innerHTML = `
     <div class="shell${rail ? ' collapsed' : ''}" id="shell">
       <aside class="side" aria-label="Main">
         <div class="brand"><img class="brand-ic" src="/icon.png" alt="" width="38" height="38"><span class="txt">${esc(t('appName'))}</span></div>
-        <nav class="nav">
-          ${NAV.map((g) => `<div class="nav-label">${esc(t(GROUP_LABEL[g.group]))}</div>` +
-            g.items.map(([k, href, ico]) => `<a href="${href}" data-href="${href}" aria-label="${esc(t(k))}" data-tip="${esc(t(k))}" data-tip-pos="side"><span class="ico" aria-hidden="true">${ic(ico)}</span><span class="nav-text">${esc(t(k))}</span></a>`).join('')).join('')}
-        </nav>
+        <nav class="nav" aria-label="${esc(t('appName'))}">${navHtml()}</nav>
       </aside>
       <div class="main">
         <div class="topbar">
@@ -132,6 +176,15 @@ async function pageSettings(m) {
       </div></section>
       <div class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button></div>
     </form>
+    <section class="card" id="side-card" style="margin-top:14px">
+      <div class="row" style="justify-content:space-between;align-items:flex-start">
+        <div><h2 style="margin:0">${esc(t('sidebarSettings'))}</h2><p class="muted small" style="margin:4px 0 0">${esc(t('sidebarHint'))}</p></div>
+        <button class="btn sm" type="button" id="side-reset">${ic('refresh')} ${esc(t('sidebarReset'))}</button>
+      </div>
+      <div id="side-list" class="sideprefs" style="margin-top:10px"></div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="side-startrail" ${readNavPrefs().startRail ? 'checked' : ''}> ${esc(t('sidebarStartCollapsed'))}</label>
+      <p class="muted small" style="margin:6px 0 0">${esc(t('sidebarHiddenNote'))}</p>
+    </section>
     ${isAdmin ? `<section class="card" style="margin-top:14px"><h2>${esc(t('usersTitle'))}</h2>
       ${users.length ? `<div class="table-wrap" style="border:none"><table><tbody>
         ${users.map((u) => `<tr><td><strong>${esc(u.username)}</strong></td><td>${esc(t(u.role === 'admin' ? 'roleAdmin' : u.role === 'manager' ? 'roleManager' : 'roleViewer'))}</td><td>${esc(S.meta.employees.find((e) => e.id === u.employeeId) ? empName(S.meta.employees.find((e) => e.id === u.employeeId)) : '—')}</td><td>${u.active ? `<span class="chip st-ok">${esc(t('active'))}</span>` : `<span class="chip st-neutral">${esc(t('inactive'))}</span>`}</td><td><button type="button" class="btn sm" data-user-toggle="${u.id}" data-user-active="${u.active ? '1' : '0'}">${esc(u.active ? t('deactivate') : t('reactivate'))}</button></td></tr>`).join('')}
@@ -158,6 +211,95 @@ async function pageSettings(m) {
       <div class="row" ${isAdmin ? '' : 'hidden'}><button class="btn danger" type="button" id="reset-db">${esc(t('resetDatabase'))}</button></div>
     </section>
     <section class="card" style="margin-top:14px"><h2>${esc(t('emailOutbox'))}</h2><p class="muted small">${esc(t('emailNotSent'))}</p>${outbox.length ? `<div class="table-wrap" style="border:none"><table><tbody>${outbox.map((o) => `<tr><td class="small num">${esc(fmtDateTime(o.created_at))}</td><td>${esc(o.subject)}</td><td class="small">${esc(o.to_address || '—')}</td><td><span class="chip st-warn">${esc(o.status === 'Queued' ? t('queuedNotSent') : o.status)}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+  // ---- Sidebar preferences: hide/show + reorder (stored per device) ----
+  const sideList = $('#side-list', m);
+  const drawSidePrefs = () => {
+    if (!sideList) return;
+    const prefs = readNavPrefs();
+    const hidden = new Set(prefs.hidden);
+    const items = orderedNavItems(prefs);
+    sideList.innerHTML = items.map((it, i) => `<div class="sidepref" data-key="${esc(it.key)}" draggable="true">
+        <span class="sp-drag" aria-hidden="true" data-tip="${esc(t('sidebarDragHint'))}">${ic('dots')}</span>
+        <label class="check"><input type="checkbox" class="sp-show" data-key="${esc(it.key)}" ${hidden.has(it.key) ? '' : 'checked'} aria-label="${esc(t('sidebarShow'))}: ${esc(t(it.key))}"></label>
+        <span class="sp-ico" aria-hidden="true">${ic(it.ico)}</span>
+        <span class="sp-name${hidden.has(it.key) ? ' sp-hidden' : ''}">${esc(t(it.key))}</span>
+        <span class="sp-group muted small">${esc(t(GROUP_LABEL[it.group]))}</span>
+        <button type="button" class="btn sm icon-only" data-move="-1" data-key="${esc(it.key)}" ${i === 0 ? 'disabled' : ''} aria-label="${esc(t('sidebarMoveUp'))}" data-tip="${esc(t('sidebarMoveUp'))}">${ic('chev-l')}</button>
+        <button type="button" class="btn sm icon-only" data-move="1" data-key="${esc(it.key)}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="${esc(t('sidebarMoveDown'))}" data-tip="${esc(t('sidebarMoveDown'))}">${ic('chev-r')}</button>
+      </div>`).join('');
+  };
+  const applySidePrefs = (prefs) => {
+    writeNavPrefs({ startRail: readNavPrefs().startRail, ...prefs });
+    renderNav();
+    drawSidePrefs();
+    const { parts } = parseHash();
+    const href = '#/' + parts.join('/');
+    $$('.nav a').forEach((a) => a.removeAttribute('aria-current'));
+    const cur = $$('.nav a').find((a) => a.dataset.href === href) ?? $$('.nav a').find((a) => a.dataset.href === '#/' + parts[0]);
+    cur?.setAttribute('aria-current', 'page');
+  };
+  sideList?.addEventListener('change', (e) => {
+    const box = e.target.closest('.sp-show');
+    if (!box) return;
+    const key = box.dataset.key;
+    const prefs = readNavPrefs();
+    const hidden = new Set(prefs.hidden);
+    if (box.checked) hidden.delete(key); else hidden.add(key);
+    applySidePrefs({ hidden: [...hidden], order: orderedNavItems(prefs).map((x) => x.key) });
+  });
+  sideList?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-move]');
+    if (!btn) return;
+    const prefs = readNavPrefs();
+    const items = orderedNavItems(prefs);
+    const i = items.findIndex((x) => x.key === btn.dataset.key);
+    const j = i + Number(btn.dataset.move);
+    if (i < 0 || j < 0 || j >= items.length) return;
+    [items[i], items[j]] = [items[j], items[i]];
+    applySidePrefs({ hidden: prefs.hidden, order: items.map((x) => x.key) });
+  });
+  $('#side-reset')?.addEventListener('click', () => {
+    applySidePrefs({ hidden: [], order: [], startRail: false });
+    const rb = $('#side-startrail', m);
+    if (rb) rb.checked = false;
+    toast(t('sidebarResetDone'));
+  });
+  $('#side-startrail')?.addEventListener('change', (e) => {
+    const prefs = readNavPrefs();
+    writeNavPrefs({ hidden: prefs.hidden, order: prefs.order, startRail: e.target.checked });
+  });
+  // Drag-to-reorder: drag a row onto another to move it there (pointer + keyboard both work).
+  let dragKey = null;
+  sideList?.addEventListener('dragstart', (e) => {
+    const row = e.target.closest('.sidepref');
+    if (!row) return;
+    dragKey = row.dataset.key;
+    e.dataTransfer?.setData('text/plain', dragKey);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    row.classList.add('sp-dragging');
+  });
+  sideList?.addEventListener('dragend', (e) => { dragKey = null; e.target.closest?.('.sidepref')?.classList.remove('sp-dragging'); sideList.querySelectorAll('.sp-over').forEach((x) => x.classList.remove('sp-over')); });
+  sideList?.addEventListener('dragover', (e) => {
+    const row = e.target.closest('.sidepref');
+    if (!row || !dragKey || row.dataset.key === dragKey) return;
+    e.preventDefault();
+    row.classList.add('sp-over');
+  });
+  sideList?.addEventListener('dragleave', (e) => { e.target.closest?.('.sidepref')?.classList.remove('sp-over'); });
+  sideList?.addEventListener('drop', (e) => {
+    const row = e.target.closest('.sidepref');
+    if (!row || !dragKey) return;
+    e.preventDefault();
+    const prefs = readNavPrefs();
+    const items = orderedNavItems(prefs);
+    const from = items.findIndex((x) => x.key === dragKey);
+    const to = items.findIndex((x) => x.key === row.dataset.key);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = items.splice(from, 1);
+    items.splice(to, 0, moved);
+    applySidePrefs({ hidden: prefs.hidden, order: items.map((x) => x.key) });
+  });
+  drawSidePrefs();
   $('#sf').onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
@@ -262,7 +404,7 @@ async function pageSettings(m) {
 
 // ---------- Ctrl+K palette ----------
 function openPalette() {
-  const pages = NAV.flatMap((g) => g.items).map(([k, href]) => ({ label: t(k), href }));
+  const pages = orderedNavItems().map((it) => ({ label: t(it.key), href: it.href }));
   const html = `<input class="palette-input" id="pq" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"><div class="palette-list" id="pl" role="listbox" style="margin-top:8px;max-height:360px;overflow:auto"></div>`;
   modal(t('search'), html, {
     wide: true,
@@ -336,6 +478,7 @@ async function route() {
     if (!handler) { main.innerHTML = empty(t('pageNotFound')); return; }
     await handler(main, query, parts);
     enhanceTables(main);
+    syncDateLabels(main);
     pinShellBars(main);
   } catch (e) {
     main.innerHTML = `<div class="notice err" role="alert">${esc(e.message)}</div>`;

@@ -350,6 +350,7 @@ export const T = {
   approverRequired: ['Approver is mandatory', 'المعتمد إلزامي'],
   savedOk: ['Settings saved', 'تم حفظ الإعدادات'],
   weekdayNames: ['Sun,Mon,Tue,Wed,Thu,Fri,Sat', 'أحد,اثنين,ثلاثاء,أربعاء,خميس,جمعة,سبت'],
+  weekdayLong: ['Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday', 'الأحد,الاثنين,الثلاثاء,الأربعاء,الخميس,الجمعة,السبت'],
   monthNames: ['Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec', 'يناير,فبراير,مارس,أبريل,مايو,يونيو,يوليو,أغسطس,سبتمبر,أكتوبر,نوفمبر,ديسمبر'],
   dayCounted: ['Counted', 'محسوب'],
   dayWeekly: ['Weekly off', 'راحة أسبوعية'],
@@ -532,6 +533,16 @@ export const T = {
   activitySubmitted: ['Leave submitted', 'تم تقديم الإجازة'],
   activityChangedFields: ['Changed', 'تم تغيير'],
   activityDetails: ['Details', 'التفاصيل'],
+  sidebarSettings: ['Sidebar', 'القائمة الجانبية'],
+  sidebarHint: ['Hide, show and reorder the navigation tabs. These preferences are saved on this device.', 'أخفِ أو أظهر أو أعد ترتيب علامات التنقل. تُحفظ هذه التفضيلات على هذا الجهاز.'],
+  sidebarShow: ['Show in sidebar', 'إظهار في القائمة'],
+  sidebarReset: ['Restore defaults', 'استعادة الإعدادات الافتراضية'],
+  sidebarMoveUp: ['Move up', 'تحريك لأعلى'],
+  sidebarMoveDown: ['Move down', 'تحريك لأسفل'],
+  sidebarHiddenNote: ['Hidden tabs stay reachable from the search palette (Ctrl+K) and by URL.', 'تبقى العلامات المخفية متاحة من لوحة البحث (Ctrl+K) وعبر الرابط.'],
+  sidebarResetDone: ['Sidebar restored to defaults', 'تمت استعادة القائمة الجانبية إلى الإعدادات الافتراضية'],
+  sidebarStartCollapsed: ['Start with the sidebar collapsed to icons', 'بدء التطبيق مع طيّ القائمة الجانبية إلى أيقونات'],
+  sidebarDragHint: ['Drag to reorder', 'اسحب لإعادة الترتيب'],
 };
 
 // Arabic translations of server API error messages (A-23). The server
@@ -564,6 +575,7 @@ export const ERROR_AR = {
   "Carry-over cap must be 0 or more": "يجب أن يكون حد الترحيل 0 أو أكثر",
   "Choose a bulk mode": "اختر وضعًا جماعيًا",
   "Choose a date": "اختر تاريخًا",
+  "Choose a status code (P, L, A, FP, HA, HP, LV, S, TA or TC).": "اختر رمز حالة (P أو L أو A أو FP أو HA أو HP أو LV أو S أو TA أو TC).",
   "Choose a day-off pattern: every week, every N weeks, or monthly": "اختر نمط يوم إجازة: كل أسبوع، أو كل N أسابيع، أو شهريًا",
   "Choose a month": "اختر شهرًا",
   "Choose a pattern: yearly dates, nth weekday of a month, or every N months": "اختر نمطًا: تواريخ سنوية، أو اليوم الأسبوعي رقم N من الشهر، أو كل N أشهر",
