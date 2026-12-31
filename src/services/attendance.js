@@ -2,6 +2,7 @@ import { transaction, audit, getSetting, trackingStart, notify } from './common.
 import { isDate, addDays, daysBetween, weekday, dateRange, monthRange } from '../core/dates.js';
 import { bad, conflict, notFound, AppError } from '../core/errors.js';
 import { getEmployee, nonWorkingReason, weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
+import { matchingRule, listRules, rulesByEmployee } from './dayoffs.js';
 import { fullName } from './people.js';
 import { CODES, MANUAL_CODES, PRESENT_CODES, isManualCode, statusLabel } from '../core/statuses.js';
 import { normalizeSearch } from '../core/text.js';
@@ -31,6 +32,7 @@ function approvedLeaveOn(db, employeeId, date) {
 
 const WARN_TEXT = {
   weekly_off: 'This is a weekly off.',
+  employee_off: 'This is the employee’s recurring day off.',
 };
 
 const CHOOSE_STATUS = 'Choose a status code (P, L, A, FP, HA, HP, S, TA or TC). Leave (LV) is recorded through leave applications.';
@@ -93,7 +95,7 @@ export function markBulk(db, clock, { date, employeeIds, status, lateEntry, earl
       const existing = db.prepare('SELECT * FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, date);
       if (approvedLeaveOn(db, emp.id, date)) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'On approved leave' }); continue; }
       const reason = nonWorkingReason(db, emp, date);
-      if (reason) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'Weekly off' }); continue; }
+      if (reason) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: reason === 'employee_off' ? 'Employee day off' : 'Weekly off' }); continue; }
       if (existing) { results.skipped.push({ employeeId: id, title: emp.title ?? '', name, reason: 'Already marked' }); continue; }
       checkDate(db, clock, emp, date);
       const newId = insertAttendance(db, clock, emp, { date, status, lateEntry, earlyExit, source: 'Tool' });
@@ -136,7 +138,7 @@ function attendanceRangePlan(db, clock, { from, to, employeeIds, status, lateEnt
       const ts = trackingStart(db);
       if (ts && d < ts) { skip('Before tracking start'); continue; }
       if (approvedLeaveOn(db, emp.id, d)) { skip('On approved leave'); continue; }
-      if (nonWorkingReason(db, emp, d)) { skip('Weekly off'); continue; }
+      const offReason = nonWorkingReason(db, emp, d); if (offReason) { skip(offReason === 'employee_off' ? 'Employee day off' : 'Weekly off'); continue; }
       if (db.prepare('SELECT id FROM attendance WHERE employee_id = ? AND att_date = ?').get(emp.id, d)) { skip('Already marked'); continue; }
       planned.push({ emp, employeeId: id, title: emp.title ?? '', name, date: d, status, lateEntry: !!lateEntry, earlyExit: !!earlyExit });
     }
@@ -201,7 +203,7 @@ export function attendanceTool(db, clock, f) {
     const leave = approvedLeaveOn(db, e.id, date);
     if (leave) { groups.skipped.push({ ...base, reason: `On approved leave (#${leave.id})` }); continue; }
     const reason = nonWorkingReason(db, e, date);
-    if (reason) { groups.skipped.push({ ...base, reason: 'Weekly off' }); continue; }
+    if (reason) { groups.skipped.push({ ...base, reason: reason === 'employee_off' ? 'Employee day off' : 'Weekly off' }); continue; }
     groups.noAttendance.push(base);
   }
   return { date, counts: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])), ...groups };
@@ -315,9 +317,11 @@ export function dailyStatus(db, clock, date) {
       .map((r) => r.employee_id),
   );
   const trackStart = trackingStart(db);
+  const rulesMap = rulesByEmployee(db, emps.map((e) => e.id));
   const rows = emps.map((e) => {
     const rec = recs.get(e.id) ?? null;
     const code = rec ? rec.status : null;
+    const empOff = matchingRule(rulesMap.get(e.id) ?? [], date) !== null;
     return {
       employeeId: e.id,
       employeeNumber: e.employee_number,
@@ -327,13 +331,14 @@ export function dailyStatus(db, clock, date) {
       departmentAr: e.department_ar ?? '',
       status: e.status,
       code,
+      dayOff: empOff,
       attendanceId: rec ? rec.id : null,
       lateEntry: rec ? rec.late_entry : 0,
       earlyExit: rec ? rec.early_exit : 0,
       note: rec ? rec.notes : '',
       source: rec ? rec.source : null,
       leaveApplicationId: rec ? rec.leave_application_id : null,
-      state: code ? 'recorded' : (trackStart && date < trackStart) ? 'before' : isOff ? 'off' : 'missing',
+      state: code ? 'recorded' : (trackStart && date < trackStart) ? 'before' : (isOff || empOff) ? 'off' : 'missing',
       presentThisMonth: presentMtd.get(e.id) ?? 0,
       hasLeaveThisYear: onLeave.has(e.id),
     };
@@ -407,8 +412,9 @@ export function presentDayCounts(db, clock, employeeId, f = {}) {
         .map((r) => [r.att_date, r.status]),
     );
     const weeklyOff = weekendFor(db);
+    const empRules = listRules(db, emp.id);
     for (const d of dateRange(start, end)) {
-      const off = weeklyOff.includes(weekday(d));
+      const off = weeklyOff.includes(weekday(d)) || matchingRule(empRules, d) !== null;
       if (!off) workingDays++;
       const code = recs.get(d);
       if (code) {

@@ -3,6 +3,7 @@ import { isDate, addDays, dateRange, daysBetween, weekday } from '../core/dates.
 import { bad, conflict, notFound } from '../core/errors.js';
 import { PRESENT_CODES, statusLabel } from '../core/statuses.js';
 import { fullName, employeeLabel } from './people.js';
+import { isRecurringDayOff } from './dayoffs.js';
 
 export const ACTIVE_EMPLOYEE = ['Active', 'On Notice'];
 const floorHalf = (n) => Math.floor(n * 2) / 2;
@@ -162,6 +163,7 @@ export const isEligibleForLeaveType = (db, emp, type) => !leaveTypeEligibilityEr
 /** Non-working status of a single day: 'weekly_off' when the company weekly-off setting covers it, else null. */
 export function nonWorkingReason(db, emp, date) {
   if (weekendFor(db).includes(weekday(date))) return 'weekly_off';
+  if (emp && isRecurringDayOff(db, emp, date)) return 'employee_off';
   return null;
 }
 
@@ -169,12 +171,16 @@ export function nonWorkingReason(db, emp, date) {
  * Counts leave days. Weekly off days are never counted.
  * A half-day date counts 0.5.
  */
-export function calcLeaveDays({ from, to, halfDay, halfDate, weekendDays }) {
+export function calcLeaveDays({ from, to, halfDay, halfDate, weekendDays, isEmployeeOff = null }) {
   const breakdown = [];
   let days = 0;
   for (const d of dateRange(from, to)) {
     if (weekendDays.includes(weekday(d))) {
       breakdown.push({ date: d, value: 0, reason: 'weekly_off' });
+      continue;
+    }
+    if (isEmployeeOff && isEmployeeOff(d)) {
+      breakdown.push({ date: d, value: 0, reason: 'employee_off' });
       continue;
     }
     const isHalf = halfDay && d === halfDate;
@@ -209,6 +215,7 @@ function applicationBreakdown(db, app) {
     from: app.from_date, to: app.to_date,
     halfDay: !!app.half_day, halfDate: app.half_day_date,
     weekendDays: weekendFor(db),
+    isEmployeeOff: (d) => isRecurringDayOff(db, app.employee_id, d) !== null,
   });
 }
 
@@ -385,11 +392,11 @@ export function validateApplication(db, clock, input, mode = 'submit') {
 
   const weekendDays = weekendFor(db);
   const validHalf = isHalf && isDate(halfDate) && halfDate >= from && halfDate <= to;
-  const calc = calcLeaveDays({ from, to, halfDay: validHalf, halfDate, weekendDays });
+  const calc = calcLeaveDays({ from, to, halfDay: validHalf, halfDate, weekendDays, isEmployeeOff: (d) => isRecurringDayOff(db, emp, d) !== null });
   if (calc.days <= 0) errors.push('No working days in this range (weekly offs are excluded)');
   if (validHalf) {
     const hb = calc.breakdown.find((b) => b.date === halfDate);
-    if (hb && hb.value === 0) errors.push('The half-day date is a weekly off');
+    if (hb && hb.value === 0) errors.push(hb.reason === 'employee_off' ? 'The half-day date is the employee’s recurring day off' : 'The half-day date is a weekly off');
   }
   if (type.max_continuous_days > 0 && calc.days > type.max_continuous_days) {
     errors.push(`${type.name_en} allows at most ${type.max_continuous_days} continuous days`);

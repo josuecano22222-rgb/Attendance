@@ -178,6 +178,21 @@ CREATE TABLE attendance (
 );
 CREATE INDEX idx_attendance_date ON attendance(att_date);
 
+CREATE TABLE employee_recurring_offs (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('weekly', 'interval', 'nth')),
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+  interval_weeks INTEGER NOT NULL DEFAULT 1 CHECK (interval_weeks BETWEEN 1 AND 12),
+  anchor_date TEXT,
+  nth INTEGER,
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_employee_recurring_offs_employee ON employee_recurring_offs(employee_id);
 CREATE TABLE audit_log (
   id INTEGER PRIMARY KEY,
   entity TEXT NOT NULL,
@@ -341,4 +356,23 @@ CREATE INDEX idx_leave_type_departments_department ON leave_type_departments(dep
   db.exec('DROP TABLE IF EXISTS branches');
   db.exec('DROP TABLE IF EXISTS designations');
 },
+// v6: per-employee recurring day-off rules (weekly days, every-N-weeks series and
+// monthly nth-weekday patterns). Fresh databases already have the table from v1.
+`
+CREATE TABLE IF NOT EXISTS employee_recurring_offs (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('weekly', 'interval', 'nth')),
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+  interval_weeks INTEGER NOT NULL DEFAULT 1 CHECK (interval_weeks BETWEEN 1 AND 12),
+  anchor_date TEXT,
+  nth INTEGER,
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_employee_recurring_offs_employee ON employee_recurring_offs(employee_id);
+`,
 ];

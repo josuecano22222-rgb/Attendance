@@ -8,6 +8,7 @@ import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } f
 import { seedDemo, hasData } from '../services/seed.js';
 import { createBackupBuffer, restoreBackup } from '../services/backup.js';
 import { parseImportFile, previewEmployees, commitEmployees, previewDepartments, commitDepartments, importTemplate } from '../services/import.js';
+import { dayOffService, employeeDayOffs, previewRange } from '../services/dayoffs.js';
 import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
@@ -140,6 +141,13 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/import/employees/commit', (c) => commitEmployees(db, c.body));
   add('POST', '/api/import/departments/preview', (c) => previewDepartments(db, c.body));
   add('POST', '/api/import/departments/commit', (c) => commitDepartments(db, c.body));
+
+  // ---- recurring employee day-offs ----
+  add('GET', '/api/employees/:id/day-offs', (c) => employeeDayOffs(db, clock, c.params.id));
+  add('POST', '/api/employees/:id/day-offs', (c) => dayOffService.create(db, c.params.id, c.body));
+  add('PUT', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.update(db, c.params.id, c.params.ruleId, c.body));
+  add('DELETE', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.remove(db, c.params.id, c.params.ruleId));
+  add('GET', '/api/employees/:id/day-offs/preview', (c) => previewRange(db, c.params.id, c.query.from, c.query.to));
 
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));

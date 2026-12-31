@@ -387,3 +387,16 @@ input[type="checkbox"], input[type="radio"] { height: auto; }
 .sheet .sticky-col-title { position: sticky; inset-inline-start: 0; z-index: 3; background: var(--surface); min-width: 110px; }
 .sheet .sticky-col-name { position: sticky; inset-inline-start: 110px; z-index: 3; background: var(--surface); min-width: 190px; }
 .sheet th.sticky-col-title, .sheet th.sticky-col-name { z-index: 5; background: var(--surface-2); }
+
+/* recurring day-off planner (profile tab): rule rows, builder chips, mini calendar */
+.do-rule { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.segrow { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
+.segrow .segbtn[aria-pressed="true"], .wdchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.wdchips { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+.do-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 430px; margin: 12px 0 4px; }
+.do-cal .cal-h { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0; }
+.do-cal .cal-c { aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px; font-size: 12px; background: var(--surface-2); color: var(--text); }
+.do-cal .cal-wknd { opacity: .45; }
+.do-cal .cal-past { opacity: .4; }
+.do-cal .cal-off { background: var(--accent); color: #fff; font-weight: 700; opacity: 1; }
+.do-cal .cal-today { box-shadow: inset 0 0 0 2px var(--text); }

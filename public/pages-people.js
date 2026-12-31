@@ -416,9 +416,13 @@ export function importDialog(dataset) {
 export async function pageEmployeeProfile(m, id, tab = 'overview') {
   const p = await get(`/employees/${id}/profile`);
   const e = p.employee;
+  const plus84 = new Date(new Date(S.meta.today + 'T00:00:00Z').getTime() + 84 * 864e5).toISOString().slice(0, 10);
+  const doData = tab === 'dayOffs' ? await get(`/employees/${id}/day-offs`).catch(() => ({ rules: [], suggestions: [] })) : null;
+  const doPreview = tab === 'dayOffs' ? await get(`/employees/${id}/day-offs/preview?from=${S.meta.today}&to=${plus84}`).catch(() => ({ dates: [], conflicts: [] })) : null;
+
   const dept = S.meta.departments.find((d) => d.id === e.department_id);
-  const tabs = ['overview', 'attendance', 'leave', 'ledger', 'activity'];
-  const labels = { overview: t('overview'), attendance: t('attendanceTab'), leave: t('leaveBalances'), ledger: t('ledger'), activity: t('activityTab') };
+  const tabs = ['overview', 'attendance', 'leave', 'dayOffs', 'ledger', 'activity'];
+  const labels = { overview: t('overview'), attendance: t('attendanceTab'), leave: t('leaveBalances'), dayOffs: t('dayOffsTab'), ledger: t('ledger'), activity: t('activityTab') };
   const current = tabs.includes(tab) ? tab : 'overview';
   const person = (pid) => { const r = S.meta.employees.find((x) => x.id === pid); return r ? empLabel(r) : ''; };
   const kv = (k, v) => `<div><div class="muted small">${esc(k)}</div><div>${v || '—'}</div></div>`;
@@ -429,6 +433,83 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     [t('leaveDaysTaken'), (attSum.byCode.LV ?? 0) + (attSum.byCode.HP ?? 0)],
   ].map(([k, v]) => `<div><div class="muted small">${esc(k)}</div><div class="num" style="font-size:18px;font-weight:700">${num(v)}</div></div>`).join('')}</div>
   <div class="small muted" style="margin-top:8px">${esc(fmtDate(attSum.from))} → ${esc(fmtDate(attSum.to))}${otherCodes ? ` · ${esc(otherCodes)}` : ''}</div></div>`;
+
+  const nthKey = (n) => (n === -1 ? 'nthLast' : `nth${n}`);
+  const patternText = (r) => {
+    const day = wkName(r.weekday);
+    if (r.kind === 'weekly') return `${t('everyWeekday')} ${day}`;
+    if (r.kind === 'interval') return `${t('everyNWeeks').replace('{n}', String(r.interval_weeks ?? r.intervalWeeks ?? 2))} ${day} · ${t('seriesStartsOn')} ${fmtDate(r.anchor_date ?? r.anchorDate)}`;
+    return `${t(nthKey(r.nth))} ${day} ${t('nthOfMonth')}`;
+  };
+  const validityText = (r) => [
+    r.valid_from ? `${t('effectiveFrom')} ${fmtDate(r.valid_from)}` : '',
+    r.valid_until ? `${t('effectiveUntil').replace(' (optional)', '')} ${fmtDate(r.valid_until)}` : '',
+  ].filter(Boolean).join(' · ');
+  const draftMatches = (dr, dStr) => {
+    if (dr.validFrom && dStr < dr.validFrom) return false;
+    if (dr.validUntil && dStr > dr.validUntil) return false;
+    const wd = new Date(dStr + 'T00:00:00Z').getUTCDay();
+    if (dr.kind === 'weekly') return dr.weekdays.has(wd);
+    if (dr.kind === 'interval') {
+      if (wd !== dr.weekday || !dr.anchorDate || dStr < dr.anchorDate) return false;
+      const weeks = Math.round((Date.parse(dStr) - Date.parse(dr.anchorDate)) / 6048e5);
+      return weeks >= 0 && weeks % dr.intervalWeeks === 0;
+    }
+    if (wd !== dr.weekday) return false;
+    if (dr.nth === -1) return new Date(Date.parse(dStr) + 7 * 864e5).getUTCMonth() !== new Date(Date.parse(dStr)).getUTCMonth();
+    return Math.ceil(Number(dStr.slice(8, 10)) / 7) === dr.nth;
+  };
+  const nextOccurrence = (r) => {
+    const dr = {
+      kind: r.kind, weekday: r.weekday, weekdays: new Set([r.weekday]),
+      intervalWeeks: r.interval_weeks, anchorDate: r.anchor_date, nth: r.nth,
+      validFrom: r.valid_from, validUntil: r.valid_until,
+    };
+    for (let i = 0; i < 370; i++) {
+      const d = new Date(new Date(S.meta.today + 'T00:00:00Z').getTime() + i * 864e5).toISOString().slice(0, 10);
+      if (draftMatches(dr, d)) return fmtDate(d);
+    }
+    return '—';
+  };
+  function buildDayOffsHtml() {
+    const rules = doData?.rules ?? [];
+    const sugs = doData?.suggestions ?? [];
+    const wdOpts = (sel) => opts([0, 1, 2, 3, 4, 5, 6].map((v) => ({ v, l: wkName(v) })), 'v', (r) => r.l, String(sel));
+    const sugHtml = sugs.length ? `<div class="notice" style="margin-bottom:12px"><strong>${esc(t('smartSuggestion'))}</strong>${sugs.map((s, i) => `<div class="row" style="justify-content:space-between;margin-top:6px"><span>${esc(s.kind === 'interval' ? t('suggestionBiweekly') : t('suggestionWeekly'))}`.replace('{n}', String(s.unmarked)).replace('{total}', String(s.occurrences)).replace('{day}', wkName(s.weekday)) + ` <span class="chip st-warn">${num(s.confidence)}% ${esc(t('confidenceLabel'))}</span></span><button type="button" class="btn sm primary" data-do-suggest="${i}">${esc(t('applySuggestion'))}</button></div>`).join('')}</div>` : '';
+    const rulesHtml = rules.length ? rules.map((r, i) => `<div class="do-rule"><div><strong>${esc(patternText(r))}</strong>${r.note ? ` <span class="muted small">· ${esc(r.note)}</span>` : ''}<div class="muted small">${esc(validityText(r))}${validityText(r) ? ' · ' : ''}${esc(t('dayOffsTab'))}: ${esc(nextOccurrence(r))}</div></div><div class="row"><button type="button" class="btn sm" data-do-edit="${i}">${esc(t('edit'))}</button> <button type="button" class="btn sm danger" data-do-del="${i}">${esc(t('delete'))}</button></div></div>`).join('') : `<p class="muted">${esc(t('noDayOffRules'))}</p>`;
+    const previewHtml = doPreview ? `<h3 style="margin:18px 0 6px">${esc(t('nextDayOffs'))}</h3>${doPreview.dates.length ? `<div class="row">${doPreview.dates.slice(0, 14).map((d) => `<span class="chip st-ok">${esc(fmtDate(d))}</span>`).join('')}</div>` : `<p class="muted small">${esc(t('noData'))}</p>`}${doPreview.conflicts.length ? `<p class="small" style="margin-top:8px">${esc(t('dayOffConflicts'))} ${doPreview.conflicts.map((d) => esc(fmtDate(d))).join(', ')}</p>` : ''}` : '';
+    return `<section class="card"><h2>${esc(t('dayOffsTab'))}</h2>
+      ${sugHtml}
+      ${rulesHtml}
+      <h3 id="do-form-title" style="margin:18px 0 4px">${esc(t('addDayOffRule'))}</h3>
+      <div class="segrow" id="do-kind">
+        <button type="button" class="btn sm segbtn" data-kind="weekly" aria-pressed="true">${esc(t('dayOffKindWeekly'))}</button>
+        <button type="button" class="btn sm segbtn" data-kind="interval" aria-pressed="false">${esc(t('dayOffKindInterval'))}</button>
+        <button type="button" class="btn sm segbtn" data-kind="nth" aria-pressed="false">${esc(t('dayOffKindNth'))}</button>
+      </div>
+      <div id="do-weekly"><div class="muted small">${esc(t('chooseWeekdays'))}</div><div class="wdchips" id="do-weekdays">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<button type="button" class="btn sm wdchip" data-wd="${d}" aria-pressed="false">${esc(wkName(d))}</button>`).join('')}</div></div>
+      <div id="do-interval" hidden><div class="form-grid">
+        ${field(t('weekdayLabel'), `<select id="do-int-weekday">${wdOpts(5)}</select>`)}
+        ${field(t('intervalWeeksLabel'), `<input type="number" id="do-int-n" min="2" max="12" value="2">`)}
+        ${field(t('seriesStartsOn'), `<input type="date" id="do-int-anchor">`)}
+      </div></div>
+      <div id="do-nth" hidden><div class="form-grid">
+        ${field(t('patternLabel'), `<select id="do-nth-sel">${opts([{ v: '1', l: t('nth1') }, { v: '2', l: t('nth2') }, { v: '3', l: t('nth3') }, { v: '4', l: t('nth4') }, { v: '-1', l: t('nthLast') }], 'v', (r) => r.l, '-1')}</select>`)}
+        ${field(t('weekdayLabel'), `<select id="do-nth-weekday">${wdOpts(5)}</select>`)}
+      </div></div>
+      <div class="form-grid" style="margin-top:8px">
+        ${field(t('effectiveFrom'), `<input type="date" id="do-from" value="${esc(S.meta.today)}">`)}
+        ${field(t('effectiveUntil'), `<input type="date" id="do-until">`)}
+        ${field(t('note'), `<input id="do-note">`)}
+      </div>
+      <div id="do-cal" class="do-cal"></div>
+      <p class="small muted" id="do-summary"></p>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="do-cancel-edit" hidden>${esc(t('cancel'))}</button><button type="button" class="btn primary" id="do-save">${ic('check')} ${esc(t('save'))}</button></div>
+      ${previewHtml}
+    </section>`;
+  }
+  const dayOffsHtml = tab === 'dayOffs' ? buildDayOffsHtml() : '';
+
   const body = {
     overview: `<div class="grid cols-2">
       <section class="card"><h2>${esc(t('personalInfo'))}</h2><div class="form-grid">${[
@@ -452,8 +533,147 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     attendance: attSummaryCard + (p.attendance.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('status'))}</th><th>${esc(t('source'))}</th><th>${esc(t('notes'))}</th></tr></thead><tbody>${p.attendance.map((a) => `<tr><td class="num">${fmtDate(a.att_date)}</td><td>${chip(a.status)}${a.remaining_half_status ? ' → ' + chip(a.remaining_half_status) : ''}</td><td>${esc(sourceText(a.source))}</td><td>${esc(a.notes)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))),
     leave: `<div class="table-wrap"><table><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('balance'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>${p.leaveSummary.map((r) => `<tr><td><span class="swatch" style="background:${esc(r.color)}"></span>${esc(pick(r.nameEn, r.nameAr))}</td><td class="num">${num(r.total)}</td><td class="num">${num(r.used)}</td><td class="num">${num(r.expired)}</td><td class="num">${num(r.pending)}</td><td class="num">${num(r.balance)}</td><td class="num">${num(r.available)}</td></tr>`).join('')}</tbody></table></div>`,
     ledger: ledgerTable(p.ledger),
+    dayOffs: dayOffsHtml,
     activity: p.activity.length ? `<div class="table-wrap"><table><tbody>${p.activity.map((a) => `<tr><td class="num">${esc(fmtDateTime(a.at))}</td><td>${activityText(a.action, a.detail)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noActivity')),
   };
+
+  const initDayOffs = () => {
+    const rules = doData?.rules ?? [];
+    const sugs = doData?.suggestions ?? [];
+    let kind = 'weekly';
+    let editingId = null;
+    const weekdays = new Set();
+    const companyWeekend = (() => { try { return JSON.parse(S.settings.weekly_off || '[0,6]'); } catch { return [0, 6]; } })();
+    const el = (s) => $(s, m);
+    const draft = () => ({
+      kind, weekdays,
+      weekday: Number((kind === 'interval' ? el('#do-int-weekday') : el('#do-nth-weekday'))?.value || 5),
+      intervalWeeks: Number(el('#do-int-n')?.value || 2),
+      anchorDate: el('#do-int-anchor')?.value || null,
+      nth: Number(el('#do-nth-sel')?.value || -1),
+      validFrom: el('#do-from').value || null,
+      validUntil: el('#do-until').value || null,
+      note: el('#do-note').value.trim(),
+    });
+    const nextOnWeekday = (wd) => {
+      const t0 = new Date(S.meta.today + 'T00:00:00Z').getTime();
+      const add = (wd - new Date(t0).getUTCDay() + 7) % 7;
+      return new Date(t0 + add * 864e5).toISOString().slice(0, 10);
+    };
+    const renderCal = () => {
+      const dr = draft();
+      const t0 = new Date(S.meta.today + 'T00:00:00Z').getTime();
+      const first = t0 - new Date(t0).getUTCDay() * 864e5;
+      let cells = [0, 1, 2, 3, 4, 5, 6].map((i) => `<div class="cal-h">${esc(wkName(i))}</div>`).join('');
+      let count84 = 0;
+      for (let i = 0; i < 56; i++) {
+        const d = new Date(first + i * 864e5);
+        const ds = d.toISOString().slice(0, 10);
+        const wd = d.getUTCDay();
+        const off = draftMatches(dr, ds);
+        if (off && ds >= S.meta.today && i < 84) count84++;
+        cells += `<div class="cal-c${companyWeekend.includes(wd) ? ' cal-wknd' : ''}${off ? ' cal-off' : ''}${ds === S.meta.today ? ' cal-today' : ''}${ds < S.meta.today ? ' cal-past' : ''}" title="${esc(fmtDate(ds))}">${d.getUTCDate()}</div>`;
+      }
+      for (let i = 56; i < 84; i++) {
+        const d = new Date(first + i * 864e5);
+        if (draftMatches(dr, d.toISOString().slice(0, 10))) count84++;
+      }
+      el('#do-cal').innerHTML = cells;
+      const pat = dr.kind === 'weekly'
+        ? `${t('everyWeekday')} ${[...dr.weekdays].sort().map(wkName).join(', ') || '—'}`
+        : patternText({ ...dr, interval_weeks: dr.intervalWeeks, anchor_date: dr.anchorDate });
+      el('#do-summary').textContent = `${pat} · ${count84} ${t('dayOffCountIn12w')}`;
+    };
+    const setKind = (k) => {
+      kind = k;
+      $$('#do-kind .segbtn', m).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === k)));
+      el('#do-weekly').hidden = k !== 'weekly';
+      el('#do-interval').hidden = k !== 'interval';
+      el('#do-nth').hidden = k !== 'nth';
+      if (k === 'interval') el('#do-int-anchor').value = nextOnWeekday(Number(el('#do-int-weekday').value));
+      renderCal();
+    };
+    $$('#do-kind .segbtn', m).forEach((b) => { b.onclick = () => setKind(b.dataset.kind); });
+    $$('#do-weekdays .wdchip', m).forEach((b) => {
+      b.onclick = () => {
+        const wd = Number(b.dataset.wd);
+        if (weekdays.has(wd)) { weekdays.delete(wd); b.setAttribute('aria-pressed', 'false'); }
+        else { weekdays.add(wd); b.setAttribute('aria-pressed', 'true'); }
+        renderCal();
+      };
+    });
+    ['#do-int-weekday', '#do-int-n', '#do-int-anchor', '#do-nth-sel', '#do-nth-weekday', '#do-from', '#do-until'].forEach((s) => {
+      el(s)?.addEventListener('change', () => {
+        if (s === '#do-int-weekday') el('#do-int-anchor').value = nextOnWeekday(Number(el(s).value));
+        renderCal();
+      });
+    });
+    const singlePayload = (dr, base) => (dr.kind === 'interval'
+      ? { kind: 'interval', weekday: dr.weekday, intervalWeeks: dr.intervalWeeks, anchorDate: dr.anchorDate, ...base }
+      : { kind: 'nth', weekday: dr.weekday, nth: dr.nth, ...base });
+    el('#do-save').onclick = async () => {
+      const dr = draft();
+      const base = { validFrom: dr.validFrom, validUntil: dr.validUntil, note: dr.note };
+      try {
+        if (editingId) {
+          await put(`/employees/${id}/day-offs/${editingId}`, singlePayload(dr, base));
+        } else if (dr.kind === 'weekly') {
+          if (!dr.weekdays.size) return toast(t('chooseWeekdays'), 'err');
+          for (const wd of [...dr.weekdays].sort()) await post(`/employees/${id}/day-offs`, { kind: 'weekly', weekday: wd, ...base });
+        } else {
+          await post(`/employees/${id}/day-offs`, singlePayload(dr, base));
+        }
+        toast(t('save') + ' ✓');
+        refresh();
+      } catch (err) { fail(err); }
+    };
+    const resetEdit = () => {
+      editingId = null;
+      el('#do-form-title').textContent = t('addDayOffRule');
+      el('#do-cancel-edit').hidden = true;
+    };
+    el('#do-cancel-edit').onclick = () => { resetEdit(); };
+    $$('[data-do-edit]', m).forEach((b) => {
+      b.onclick = () => {
+        const r = rules[Number(b.dataset.doEdit)];
+        if (!r) return;
+        editingId = r.id;
+        setKind(r.kind);
+        weekdays.clear();
+        if (r.kind === 'weekly') weekdays.add(r.weekday);
+        $$('#do-weekdays .wdchip', m).forEach((c) => c.setAttribute('aria-pressed', String(weekdays.has(Number(c.dataset.wd)))));
+        if (r.kind === 'interval') { el('#do-int-weekday').value = String(r.weekday); el('#do-int-n').value = r.interval_weeks; el('#do-int-anchor').value = r.anchor_date ?? ''; }
+        if (r.kind === 'nth') { el('#do-nth-weekday').value = String(r.weekday); el('#do-nth-sel').value = String(r.nth); }
+        el('#do-from').value = r.valid_from ?? S.meta.today;
+        el('#do-until').value = r.valid_until ?? '';
+        el('#do-note').value = r.note ?? '';
+        el('#do-form-title').textContent = t('editDayOffRule');
+        el('#do-cancel-edit').hidden = false;
+        renderCal();
+      };
+    });
+    $$('[data-do-del]', m).forEach((b) => {
+      b.onclick = async () => {
+        const r = rules[Number(b.dataset.doDel)];
+        if (!r) return;
+        if (!(await confirmAction(`${t('delete')}: ${patternText(r)}? ${t('cannotUndo')}`))) return;
+        try { await del(`/employees/${id}/day-offs/${r.id}`); toast(t('delete') + ' ✓'); refresh(); } catch (err) { fail(err); }
+      };
+    });
+    $$('[data-do-suggest]', m).forEach((b) => {
+      b.onclick = async () => {
+        const s = sugs[Number(b.dataset.doSuggest)];
+        if (!s) return;
+        try {
+          await post(`/employees/${id}/day-offs`, { kind: s.kind, weekday: s.weekday, intervalWeeks: s.intervalWeeks || 1, anchorDate: s.anchorDate, validFrom: S.meta.today });
+          toast(t('save') + ' ✓');
+          refresh();
+        } catch (err) { fail(err); }
+      };
+    });
+    renderCal();
+  };
+
   const subLine = dept ? deptName(dept) : '';
   m.innerHTML = `<div class="crumbs">${crumbLink(t('employees'), '#/employees')} · ${esc(e.employee_number)}</div>
     <div class="card prof-head">
@@ -480,6 +700,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     try { await del(`/employees/${e.id}`); toast(t('delete') + ' ✓'); location.hash = '#/employees'; }
     catch (err) { modal(t('deleteBlocked'), `<div class="notice warn">${esc(err.message)}</div><p class="small muted">${esc(t('suggestInactive'))}</p>`, { footer: `<button class="btn" data-close>${esc(t('close'))}</button>` }); }
   };
+  if (tab === 'dayOffs') initDayOffs();
 }
 
 export function ledgerTable(rows) {

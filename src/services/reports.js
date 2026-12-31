@@ -1,6 +1,7 @@
 import { monthRange, dateRange, weekday, addDays, isDate } from '../core/dates.js';
 import { bad } from '../core/errors.js';
 import { weekendFor, ACTIVE_EMPLOYEE } from './leave.js';
+import { matchingRule, rulesByEmployee } from './dayoffs.js';
 import { trackingStart } from './common.js';
 import { CODES, PRESENT_CODES } from '../core/statuses.js';
 import { fullName } from './people.js';
@@ -22,6 +23,7 @@ export function monthlySheet(db, clock, f) {
   const days = dateRange(from, to);
   const today = clock.today();
   const trackStart = trackingStart(db);
+  const rulesMap = rulesByEmployee(db, emps.map((e) => e.id));
   const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), WO: 0, unmarked: 0, late: 0, early: 0 };
 
   const rows = emps.map((e) => {
@@ -38,7 +40,7 @@ export function monthlySheet(db, clock, f) {
         if (rec.late_entry) totals.late++;
         if (rec.early_exit) totals.early++;
       } else if (trackStart && d < trackStart) code = '';
-      else if (weekly.includes(weekday(d))) code = 'WO';
+      else if (weekly.includes(weekday(d)) || matchingRule(rulesMap.get(e.id) ?? [], d)) code = 'WO';
       else code = d > today ? '' : '-';
       if (code === '-') totals.unmarked++;
       else if (code && code !== '' && code in totals) totals[code]++;

@@ -11,6 +11,7 @@ const skipReasonText = (reason) => {
   const r = String(reason ?? '');
   if (r === 'Already marked') return t('skipAlreadyMarked');
   if (r === 'Weekly off') return t('skipWeeklyOff');
+  if (r === 'Employee day off') return t('employeeDayOff');
   if (r.startsWith('On approved leave')) return t('skipOnLeave');
   if (r === 'Outside employment dates') return t('skipOutsideDates');
   if (r === 'Employee not found') return t('skipNotFound');
