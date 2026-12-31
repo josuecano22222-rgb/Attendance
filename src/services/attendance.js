@@ -38,7 +38,7 @@ const WARN_TEXT = {
   employee_off: 'This is the employee’s recurring day off.',
 };
 
-const CHOOSE_STATUS = 'Choose a status code (P, L, A, FP, HA, HP, S, TA or TC). Leave (LV) is recorded through leave applications.';
+const CHOOSE_STATUS = 'Choose a status code (P, L, A, FP, HA, HP, LV, S, TA or TC).';
 
 /**
  * Post-write sync for attendance (A-12/A-05): bank comp credits earned by the just

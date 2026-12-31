@@ -1,7 +1,8 @@
 import { S, $, $$, t, esc, num, fmtDate, pick, empLabel, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic, confirmAction, cappedNotice, sourceText, crumbLink, segbar } from './core.js';
 import { catalogue, attInfo, attBadge, attOptions, attLegend } from './statuses.js';
 
-// Codes a person can set by hand. LV is written only by approved leave.
+// Codes a person can set by hand — every code, including LV (leave recorded
+// directly on the attendance record without a leave request).
 const manualCodes = () => catalogue().filter((s) => s.manual).map((s) => s.code);
 const statusOptions = (codes, selected) => attOptions(codes, selected);
 const ALL_CODES = () => catalogue().map((s) => s.code);
