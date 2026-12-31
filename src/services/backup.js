@@ -30,6 +30,19 @@ function rowCounts(db, tables) {
   return counts;
 }
 
+/** Saves a timestamped copy of the live database into `dir` and returns the file name. */
+export function saveAutoBackup(db, dir, label = 'auto') {
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const name = `attendance-${label}-${stamp}.sqlite`;
+  const dest = path.join(dir, name);
+  db.exec(`VACUUM INTO '${dest.replaceAll("'", "''")}'`);
+  // Keep at most the 10 newest auto-backups per label.
+  const mine = fs.readdirSync(dir).filter((f) => f.startsWith(`attendance-${label}-`) && f.endsWith('.sqlite')).sort();
+  for (const old of mine.slice(0, Math.max(0, mine.length - 10))) fs.rmSync(path.join(dir, old), { force: true });
+  return name;
+}
+
 /** Creates a consistent backup of the live database and returns it as a Buffer. */
 export function createBackupBuffer(db) {
   const dest = tempFile('backup');
@@ -84,9 +97,13 @@ export function validateBackupBuffer(buffer) {
  * Replaces the live database contents with a validated backup.
  * Caller must pass confirmation === 'RESTORE'.
  */
-export function restoreBackup(db, buffer, confirmation) {
+export function restoreBackup(db, buffer, confirmation, opts = {}) {
   if (confirmation !== 'RESTORE') throw bad('Restoring requires confirmation: type RESTORE');
   const checked = validateBackupBuffer(buffer);
+  // A-28: recovery point first — the pre-restore database is saved (timestamped,
+  // pruned to the newest 10) so a mistaken restore is itself reversible.
+  const autoBackupDir = opts.backupDir ?? path.join(os.tmpdir(), 'attendance-auto-backups');
+  const autoBackup = saveAutoBackup(db, autoBackupDir, 'pre-restore');
   const source = new DatabaseSync(checked.file, { readOnly: true });
   const before = rowCounts(db, tableNames(db));
   try {
@@ -125,7 +142,7 @@ export function restoreBackup(db, buffer, confirmation) {
       db.exec('PRAGMA foreign_keys = ON');
     }
     const after = rowCounts(db, tableNames(db));
-    return { ok: true, before, after, restoredTables: tables.length };
+    return { ok: true, before, after, restoredTables: tables.length, autoBackup, autoBackupDir };
   } finally {
     source.close();
     fs.rmSync(checked.file, { force: true });

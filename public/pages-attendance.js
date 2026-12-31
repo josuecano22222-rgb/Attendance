@@ -177,7 +177,7 @@ export async function pageTool(m, q) {
     `<div class="filters">
       ${field(t('date'), `<input type="date" id="td" value="${esc(data.date)}">`)}
       ${field(t('department'), `<select id="tdep">${opts(S.meta.departments, 'id', deptName, f.departmentId, t('allDepartments'))}</select>`)}
-      ${field(t('search'), `<input type="search" id="tq" value="${esc(f.q)}" placeholder="${esc(t('searchPeople'))}">`)}
+      ${field(t('pageSearch'), `<input type="search" id="tq" value="${esc(f.q)}" placeholder="${esc(t('searchPeople'))}">`)}
       <button class="btn" id="tf">${esc(t('filter'))}</button>
     </div>
     ${groups.map(section).join('')}
@@ -244,7 +244,7 @@ export async function pageTool(m, q) {
 
 // ---------- monthly sheet ----------
 export async function pageMonthly(m, q) {
-  const f = { month: q.month ?? S.meta.today.slice(0, 7), departmentId: q.departmentId ?? '' };
+  const f = { month: q.month ?? S.meta.today.slice(0, 7), departmentId: q.departmentId ?? '', status: q.status ?? '' };
   const sheet = await get('/reports/monthly?' + qs(f));
   // Each cell takes its colour from the status catalogue; WO and '-' keep neutral styles, future days stay blank.
   const cellStyle = (c) => { if (!c) return ''; const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
@@ -255,6 +255,7 @@ export async function pageMonthly(m, q) {
     `<div class="filters">
       ${field(t('monthLbl'), `<input type="month" id="mm" value="${esc(f.month)}">`)}
       ${field(t('department'), `<select id="md">${opts(S.meta.departments, 'id', deptName, f.departmentId, t('allDepartments'))}</select>`)}
+      ${field(t('empStatus'), `<select id="mstatus"><option value="" ${f.status === '' ? 'selected' : ''}>${esc(t('employedInMonth'))}</option><option value="all" ${f.status === 'all' ? 'selected' : ''}>${esc(t('allStatuses'))}</option>${['Active', 'On Notice', 'Inactive', 'Suspended', 'Left'].map((s) => `<option value="${esc(s)}" ${f.status === s ? 'selected' : ''}>${esc(statusText(s))}</option>`).join('')}</select>`)}
       <button class="btn" id="mf">${esc(t('filter'))}</button>
     </div>
     ${strip}
@@ -265,7 +266,7 @@ export async function pageMonthly(m, q) {
     ${sheet.rows.length ? `<div class="table-wrap sheet scroll-lg"><table><thead><tr><th class="sticky-col-title">${esc(t('title'))}</th><th class="sticky-col-name">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
       ${sheet.rows.map((r) => `<tr><td class="sticky-col-title">${r.title ? esc(r.title) : '<span class="muted">—</span>'}</td><td class="sticky-col-name" style="white-space:nowrap"><a href="#/employees/${r.id}">${esc(r.name)}</a> <span class="muted small">${esc(r.employee_number)}</span></td>${r.cells.map((c) => `<td class="c${cellStyle(c.code)}" title="${esc(c.date)}">${c.attendanceId ? `<a href="#/attendance?from=${c.date}&to=${c.date}" style="color:inherit">${esc(c.code)}</a>` : esc(c.code)}</td>`).join('')}</tr>`).join('')}
     </tbody><tfoot><tr><td class="sticky-col-title"></td><td class="sticky-col-name"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr></tfoot></table></div>` : empty(t('noEmployees'))}`;
-  $('#mf').onclick = () => { location.hash = '#/reports/monthly?' + qs({ month: $('#mm').value, departmentId: $('#md').value }); };
+  $('#mf').onclick = () => { location.hash = '#/reports/monthly?' + qs({ month: $('#mm').value, departmentId: $('#md').value, status: $('#mstatus').value }); };
 }
 
 // ---------- daily attendance tracking ----------

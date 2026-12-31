@@ -2,6 +2,8 @@
 // Monthly attendance uses the classic register layout: title band, No. | Title |
 // Name | Surname | days 1-31 | per-code count columns (P, L, A, FP, HA, HP, LV, S, TA, TC).
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { bad } from '../core/errors.js';
@@ -167,8 +169,12 @@ export async function buildXlsx({ columns, rows, opts, today, title = 'Export', 
 }
 
 // ---------- PDF ----------
+const FONT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FONT_CANDIDATES = [
+  [path.join(FONT_DIR, '../../assets/fonts/DejaVuSans.ttf'), path.join(FONT_DIR, '../../assets/fonts/DejaVuSans-Bold.ttf')],
   ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'],
+  ['/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf', '/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf'],
+  ['/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf', '/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf'],
   ['C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/arialbd.ttf'],
   ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf'],
   ['/Library/Fonts/Arial.ttf', '/Library/Fonts/Arial Bold.ttf'],
@@ -246,10 +252,17 @@ function shapeArabicRun(tokens) {
   return glyphs.reverse().join('');
 }
 
-/** Shapes Arabic text into visual order with presentation forms, for renderers without text shaping (pdfkit). */
-export function shapeArabic(str) {
+/**
+ * Splits a string into reading-order (visual) runs for a renderer that draws
+ * left-to-right without bidi support (PDFKit/fontkit lays Arabic out in logical
+ * order, which mirrors it — audit A-04). Arabic runs come back shaped with
+ * presentation forms in visual order; Latin/digit runs keep their internal LTR
+ * order, so "2027" is never reversed into "7202". If the first strong character
+ * is Arabic, the paragraph is RTL and the run order is reversed.
+ */
+export function visualRuns(str) {
   const s = String(str ?? '');
-  if (!/[\u0600-\u06FF\uFB50-\uFEFF]/.test(s)) return s;
+  if (!/[\u0600-\u06FF\uFB50-\uFEFF]/.test(s)) return s ? [{ text: s, ar: false }] : [];
   const runs = [];
   let cur = null;
   const pushAr = (tok) => { if (!cur || !cur.ar) { cur = { ar: true, tokens: [] }; runs.push(cur); } cur.tokens.push(tok); };
@@ -273,10 +286,15 @@ export function shapeArabic(str) {
     }
     pushOther(ch);
   }
-  const parts = runs.map((r) => (r.ar ? shapeArabicRun(r.tokens) : r.text));
+  const parts = runs.map((r) => (r.ar ? { text: shapeArabicRun(r.tokens), ar: true } : { text: r.text, ar: false }));
   const firstStrong = runs.find((r) => r.ar || r.text.trim());
   if (firstStrong && firstStrong.ar) parts.reverse();
-  return parts.join('');
+  return parts;
+}
+
+/** Shapes Arabic text into visual order with presentation forms, for renderers without text shaping (pdfkit). */
+export function shapeArabic(str) {
+  return visualRuns(str).map((r) => r.text).join('');
 }
 
 export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = false }) {
@@ -289,19 +307,70 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
       bufferPages: true,
       info: { Title: String(title) },
     });
-    // D18: pdfkit does no Arabic shaping — shape at the draw/measure boundary.
-    const _text = doc.text.bind(doc);
-    doc.text = (str, ...args) => _text(typeof str === 'string' && str ? shapeArabic(str) : str, ...args);
-    const _width = doc.widthOfString.bind(doc);
-    doc.widthOfString = (str, ...args) => _width(typeof str === 'string' && str ? shapeArabic(str) : str, ...args);
-    const _height = doc.heightOfString.bind(doc);
-    doc.heightOfString = (str, ...args) => _height(typeof str === 'string' && str ? shapeArabic(str) : str, ...args);
     const chunks = [];
     doc.on('data', (d) => chunks.push(d));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
     const fonts = registerFonts(doc);
+    // A-04: fontkit shapes Arabic into *logical* order and PDFKit draws it
+    // left-to-right, which mirrors Arabic text and reverses digit runs inside
+    // mixed strings ("2026" printed as "6202"). So runs are ordered here
+    // (visualRuns) and drawn at absolute positions: Arabic runs (already shaped
+    // presentation forms, visual order) are drawn character-by-character so the
+    // font engine cannot re-shape or re-order them; Latin/digit runs draw as
+    // ordinary strings, keeping their internal LTR order.
+    const mWidth = (str) => doc.widthOfString(shapeArabic(str));
+    const drawRun = (run, x, y) => {
+      if (!run.text) return 0;
+      if (run.ar) {
+        let cx = x;
+        for (const ch of run.text) {
+          doc.text(ch, cx, y, { lineBreak: false });
+          cx += doc.widthOfString(ch);
+        }
+        return cx - x;
+      }
+      doc.text(run.text, x, y, { lineBreak: false });
+      return doc.widthOfString(run.text);
+    };
+    const drawLine = (str, x, y, width, align = 'left') => {
+      const runs = visualRuns(str);
+      const total = runs.reduce((sum, r) => sum + doc.widthOfString(r.text), 0);
+      let cx = align === 'center' ? x + Math.max(0, (width - total) / 2)
+        : align === 'right' ? x + Math.max(0, width - total) : x;
+      for (const run of runs) cx += drawRun(run, cx, y);
+      return total;
+    };
+    const wrapLines = (str, width) => {
+      const lines = [];
+      for (const para of String(str).split('\n')) {
+        const words = para.split(/\s+/).filter(Boolean);
+        if (!words.length) { lines.push(''); continue; }
+        let line = '';
+        const pushWord = (word) => {
+          let rest = word;
+          while (mWidth(rest) > width && rest.length > 1) {
+            let cut = 1;
+            while (cut < rest.length && mWidth(rest.slice(0, cut + 1)) <= width) cut++;
+            lines.push(rest.slice(0, cut));
+            rest = rest.slice(cut);
+          }
+          line = rest;
+        };
+        for (const word of words) {
+          if (!line) { pushWord(word); continue; }
+          const cand = `${line} ${word}`;
+          if (mWidth(cand) <= width) line = cand;
+          else { lines.push(line); line = ''; pushWord(word); }
+        }
+        if (line) lines.push(line);
+      }
+      return lines.length ? lines : [''];
+    };
+    const drawWrapped = (str, x, y, width, align, lineHeight) => {
+      wrapLines(str, width).forEach((ln, i) => drawLine(ln, x, y + i * lineHeight, width, align));
+    };
     const margin = 36;
     const availW = doc.page.width - margin * 2;
     const weights = autoWidth(columns, rows);
@@ -315,15 +384,15 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
     let headerH = 30;
     if (rotated) {
       doc.font(fonts.bold).fontSize(8);
-      const longest = columns.filter((c) => c.rotateHeader).reduce((m, c) => Math.max(m, doc.widthOfString(c.label)), 0);
+      const longest = columns.filter((c) => c.rotateHeader).reduce((m, c) => Math.max(m, mWidth(c.label)), 0);
       headerH = Math.min(150, longest + 16);
     }
     const bottomLimit = doc.page.height - 52;
 
     let y = margin;
     const l2 = displayLine2(opts, today);
-    if (opts.line1) { doc.font(fonts.bold).fontSize(14).text(opts.line1, margin, y, { width: availW, align: 'center' }); y = doc.y + 3; }
-    if (l2) { doc.font(fonts.bold).fontSize(11).text(l2, margin, y, { width: availW, align: 'center' }); y = doc.y + 7; }
+    if (opts.line1) { doc.font(fonts.bold).fontSize(14); drawLine(opts.line1, margin, y, availW, 'center'); y += 20; }
+    if (l2) { doc.font(fonts.bold).fontSize(11); drawLine(l2, margin, y, availW, 'center'); y += 20; }
 
     const drawHeader = (yy) => {
       doc.save();
@@ -336,20 +405,20 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
         doc.rect(x, yy, w, headerH).lineWidth(0.6).stroke('#808080');
         if (c.rotateHeader) {
           doc.font(fonts.bold).fontSize(8);
-          const tw = doc.widthOfString(c.label);
+          const tw = mWidth(c.label);
           doc.save();
           doc.translate(x + w / 2, yy + headerH / 2);
           doc.rotate(-90);
-          doc.text(c.label, -tw / 2, -3.5, { width: tw });
+          drawLine(c.label, -tw / 2, -3.5, tw, 'left');
           doc.restore();
         } else {
           let size = 9;
           for (const s of [9, 8, 7.5, 7, 6.5]) {
             doc.font(fonts.bold).fontSize(s);
-            if (doc.widthOfString(c.label) <= w - 4) { size = s; break; }
+            if (mWidth(c.label) <= w - 4) { size = s; break; }
             size = s;
           }
-          doc.font(fonts.bold).fontSize(size).text(c.label, x + 2, yy + Math.max(4, (headerH - 11) / 2), { width: w - 4, align: 'center', lineBreak: false });
+          doc.font(fonts.bold).fontSize(size); drawLine(c.label, x + 2, yy + Math.max(4, (headerH - 11) / 2), w - 4, 'center');
         }
       });
       doc.restore();
@@ -364,7 +433,7 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
         const v = String(cellVal(r[i]) ?? '');
         if (!v) return 13;
         doc.font(fonts.regular).fontSize(8.5);
-        return Math.max(13, doc.heightOfString(v, { width: Math.max(10, widths[i] - 6) }) + 4);
+        return Math.max(13, wrapLines(v, Math.max(10, widths[i] - 6)).length * 10.5 + 3);
       });
       const rowH = Math.max(...heights, 13);
       if (y + rowH > bottomLimit) {
@@ -382,7 +451,7 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
         const v = String(cellVal(raw) ?? '');
         if (v) {
           const align = raw && typeof raw === 'object' && raw.align === 'center' ? 'center' : 'left';
-          doc.font(fonts.regular).fontSize(8.5).text(v, x + 3, y + 2, { width: w - 6, height: rowH - 3, align });
+          doc.font(fonts.regular).fontSize(8.5); drawWrapped(v, x + 3, y + 2, w - 6, align, 10.5);
         }
       });
       y += rowH;
@@ -397,7 +466,7 @@ export function buildPdf({ columns, rows, opts, today, title = 'Export', rtl = f
         doc.page.margins.bottom = 20; // allow footer text below the normal bottom margin
         doc.save();
         doc.moveTo(margin, fy - 8).lineTo(doc.page.width - margin, fy - 8).lineWidth(0.6).stroke('#808080');
-        if (opts.footer) doc.font(fonts.regular).fontSize(8).text(opts.footer, margin, fy, { width: availW * 0.7, align: 'left', lineBreak: false });
+        if (opts.footer) { doc.font(fonts.regular).fontSize(8); drawLine(opts.footer, margin, fy, availW * 0.7, 'left'); }
         if (opts.pageNumbers) doc.font(fonts.regular).fontSize(8).text(`Page ${i - range.start + 1} of ${range.count}`, margin, fy, { width: availW, align: 'right', lineBreak: false });
         doc.restore();
         doc.page.margins.bottom = prevBottom;

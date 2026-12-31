@@ -1,0 +1,9 @@
+DejaVu Sans fonts (DejaVuSans.ttf, DejaVuSans-Bold.ttf) are bundled so PDF
+exports always have a font with full Arabic coverage and presentation-form
+glyphs, on every platform.
+
+DejaVu is free software under the permissive DejaVu license (based on the
+Bitstream Vera license): it may be used, copied and distributed freely,
+including commercially, in unmodified or modified form. The fonts are
+"provided as-is" without warranty. See https://dejavu-fonts.github.io/ for
+the full license text and source.

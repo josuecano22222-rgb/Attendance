@@ -1,4 +1,5 @@
-import { bad, notFound } from '../core/errors.js';
+import { bad, notFound, AppError } from '../core/errors.js';
+import { hasUsers, createUser, listUsers, updateUser, authenticate, createSession, destroySession, publicUser } from '../services/auth.js';
 import { getAllSettings, setSetting, resetDatabase } from '../services/common.js';
 import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
@@ -6,31 +7,68 @@ import * as att from '../services/attendance.js';
 import { monthlySheet, dashboard, insights } from '../services/reports.js';
 import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
-import { createBackupBuffer, restoreBackup } from '../services/backup.js';
+import { createBackupBuffer, restoreBackup, saveAutoBackup } from '../services/backup.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import { parseImportFile, previewEmployees, commitEmployees, previewDepartments, commitDepartments, importTemplate } from '../services/import.js';
 import { dayOffService, employeeDayOffs, previewRange } from '../services/dayoffs.js';
 import {
   employeeLeaveSettings, upsertEntitlement, removeEntitlement,
   leavePatternService, previewPlannedLeave, scanCompCredits, removeCompCredit,
+  applyYearEndCarryOver, yearOfDate,
 } from '../services/leavesettings.js';
 import { STATUSES } from '../core/statuses.js';
+import { isDate } from '../core/dates.js';
 
 const SETTING_KEYS = {
   companyName: 'company_name', timezone: 'timezone', weeklyOff: 'weekly_off', language: 'language', theme: 'theme', accent: 'accent',
   density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed', attendanceTrackingStart: 'attendance_tracking_start',
   leaveProhibitSelfApproval: 'leave_prohibit_self_approval', leaveBackdatedDays: 'leave_backdated_days',
   leaveApproverRequired: 'leave_approver_required', employeeSeriesPrefix: 'employee_series_prefix',
+  leaveYearStart: 'leave_year_start',
 };
 const SETTING_STORE = SETTING_KEYS;
 
-export function buildRoutes({ db, clock }) {
+export function buildRoutes(ctx) {
+  const { db, clock } = ctx;
+  const backupDir = ctx.backupDir
+    ?? (ctx.dbFile && ctx.dbFile !== ':memory:'
+      ? path.join(path.dirname(ctx.dbFile), 'backups')
+      : path.join(os.tmpdir(), 'attendance-auto-backups'));
   const routes = [];
   const add = (method, pattern, handler) => {
     const names = [];
     const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, n) => { names.push(n); return '([^/]+)'; }) + '$');
     routes.push({ method, re, names, handler });
   };
-  const ctx = { db, clock };
+
+  // ---- sign-in and users (A-01) ----
+  add('GET', '/api/auth/status', (c) => ({
+    setupNeeded: !hasUsers(db),
+    authRequired: Boolean(ctx.requireAuth) || hasUsers(db),
+    authenticated: !!c.user,
+    user: c.user ?? null,
+  }));
+  add('POST', '/api/auth/setup', (c) => {
+    if (hasUsers(db)) throw new AppError('FORBIDDEN', 'An administrator account already exists', 403);
+    const user = createUser(db, { username: c.body?.username, password: c.body?.password, role: 'admin' });
+    return { ...user, sessionCookie: createSession(db, user.id) };
+  });
+  add('POST', '/api/auth/login', (c) => {
+    const row = authenticate(db, c.body?.username, c.body?.password);
+    if (!row) throw new AppError('UNAUTHORIZED', 'Invalid username or password', 401);
+    return { ...publicUser(row), sessionCookie: createSession(db, row.id) };
+  });
+  add('POST', '/api/auth/logout', (c) => {
+    destroySession(db, c.sessionToken);
+    return { ok: true, clearSession: true };
+  });
+  add('GET', '/api/users', () => listUsers(db));
+  add('POST', '/api/users', (c) => createUser(db, {
+    username: c.body?.username, password: c.body?.password, role: c.body?.role, employeeId: c.body?.employeeId,
+  }));
+  add('PUT', '/api/users/:id', (c) => updateUser(db, c.params.id, c.body ?? {}));
 
   // ---- settings and meta ----
   add('GET', '/api/settings', () => getAllSettings(db));
@@ -54,8 +92,12 @@ export function buildRoutes({ db, clock }) {
           throw bad('Density must be comfortable or compact');
         } else if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(String(v))) {
           throw bad('Accent must be a hex colour like #2563eb');
-        } else if (key === 'attendance_tracking_start' && String(v ?? '') !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
-          throw bad('Tracking start must be a date (YYYY-MM-DD) or blank');
+        } else if (key === 'attendance_tracking_start' && String(v ?? '') !== '' && !isDate(String(v))) {
+          throw bad('Tracking start must be a real date (YYYY-MM-DD) or blank');
+        } else if (key === 'leave_year_start') {
+          const m = String(v ?? '').match(/^(\d{2})-(\d{2})$/);
+          if (!m || !isDate(`2024-${m[1]}-${m[2]}`)) throw bad('Leave year start must be a real month-day (MM-DD)');
+          setSetting(db, key, `${m[1]}-${m[2]}`);
         } else if (['attendance_backdated_days'].includes(key) && (String(v) !== '' && !(Number(v) >= 0))) {
           throw bad('Enter a number of days or leave blank');
         } else if (key === 'leave_backdated_days' && String(v) !== '' && !(Number(v) >= 0)) {
@@ -99,15 +141,18 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/settings/restore', ({ body }) => {
     const b64 = String(body?.dataBase64 ?? '');
     if (!b64 || b64.length > 34_000_000 || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw bad('Choose a valid backup file');
-    const result = restoreBackup(db, Buffer.from(b64.replace(/\s/g, ''), 'base64'), body?.confirmation);
+    const result = restoreBackup(db, Buffer.from(b64.replace(/\s/g, ''), 'base64'), body?.confirmation, { backupDir });
     console.warn(`[settings] Database restored from backup: ${result.restoredTables} tables`);
     return result;
   });
 
   add('POST', '/api/settings/reset-database', ({ body }) => {
-    const result = resetDatabase(db, body?.confirmation);
+    if (body?.confirmation !== 'DELETE') return resetDatabase(db, body?.confirmation); // throws the standard message
+    const autoBackup = saveAutoBackup(db, backupDir, 'pre-reset');
+    const result = resetDatabase(db, body.confirmation);
+    console.warn(`[settings] Recovery backup saved (${autoBackup}) before database erase`);
     console.warn(`[settings] Database erased from Settings: ${result.tables} tables cleared`);
-    return result;
+    return { ...result, autoBackup };
   });
 
   // ---- dashboard ----
@@ -199,6 +244,13 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/leave-policy-assignments', (c) => leave.assignPolicy(db, clock, c.body));
   add('POST', '/api/leave-policy-assignments/:id/cancel', (c) => leave.cancelPolicyAssignment(db, clock, c.params.id));
   add('POST', '/api/leave-allocations', (c) => leave.createAllocation(db, clock, c.body));
+  add('DELETE', '/api/leave-allocations/:id', (c) => leave.reverseAllocation(db, clock, c.params.id));
+  // Manual year-end rollover (A-07): expires unused balances past the carry-over
+  // cap and carries the capped remainder into the next leave year. Idempotent.
+  add('POST', '/api/reports/year-end-carryover', (c) => ({
+    year: Number(c.body?.year) || yearOfDate(db, clock.today()) - 1,
+    results: applyYearEndCarryOver(db, clock, Number(c.body?.year) || yearOfDate(db, clock.today()) - 1),
+  }));
   add('POST', '/api/leave-bulk/preview', (c) => leave.bulkPreview(db, c.body));
   add('POST', '/api/leave-bulk/commit', (c) => leave.bulkCommit(db, clock, c.body));
 
@@ -210,8 +262,19 @@ export function buildRoutes({ db, clock }) {
       balanceBefore: v.balanceBefore ?? 0, pending: v.pending ?? 0, balanceAfter: v.balanceAfter ?? 0, approverId: v.approverId ?? null };
   });
   add('POST', '/api/leave-applications', (c) => leave.submitLeave(db, clock, c.body));
-  add('POST', '/api/leave-applications/:id/approve', (c) => leave.approveLeave(db, clock, c.params.id, c.body));
-  add('POST', '/api/leave-applications/:id/reject', (c) => leave.rejectLeave(db, clock, c.params.id, c.body));
+  // A-01: when the signed-in user is linked to an employee, that employee is the
+  // approver — a caller-supplied approverId is ignored. The account name is
+  // recorded in the audit trail either way.
+  add('POST', '/api/leave-applications/:id/approve', (c) => leave.approveLeave(db, clock, c.params.id, {
+    approverId: c.user?.employeeId ?? c.body?.approverId,
+    note: c.body?.note ?? '',
+    actor: c.user?.username ?? null,
+  }));
+  add('POST', '/api/leave-applications/:id/reject', (c) => leave.rejectLeave(db, clock, c.params.id, {
+    approverId: c.user?.employeeId ?? c.body?.approverId,
+    note: c.body?.note ?? '',
+    actor: c.user?.username ?? null,
+  }));
   add('POST', '/api/leave-applications/:id/cancel', (c) => leave.cancelLeave(db, clock, c.params.id, c.body));
   add('GET', '/api/leave-ledger', (c) => leave.ledgerRows(db, c.query));
   add('GET', '/api/outbox', () => db.prepare('SELECT * FROM email_outbox ORDER BY id DESC LIMIT 200').all());
@@ -289,10 +352,10 @@ export function buildRoutes({ db, clock }) {
     const opts = exportOptions(f);
     const today = clock.today();
     let rows;
-    if (resource === 'employees') rows = peopleService.list(db, { ...f, limit: 5000 }).rows;
-    else if (resource === 'attendance') rows = att.listAttendance(db, f);
-    else if (resource === 'leave-applications') rows = leave.listApplications(db, f);
-    else rows = leave.ledgerRows(db, f);
+    if (resource === 'employees') rows = peopleService.list(db, { ...f, limit: 0 }).rows;
+    else if (resource === 'attendance') rows = att.listAttendance(db, { ...f, limit: 0 });
+    else if (resource === 'leave-applications') rows = leave.listApplications(db, { ...f, limit: 0 });
+    else rows = leave.ledgerRows(db, { ...f, limit: 0 });
     const ar = opts.lang === 'ar';
     const table = {
       columns: cols[resource].map((x) => ({ label: ar ? x.labelAr : x.labelEn })),
@@ -326,13 +389,18 @@ export function buildRoutes({ db, clock }) {
   return routes;
 }
 
-export function dispatch(routes, method, pathname, query, body) {
+export function dispatch(routes, method, pathname, query, body, user = null, sessionToken = null) {
   for (const r of routes) {
     if (r.method !== method) continue;
     const m = r.re.exec(pathname);
     if (!m) continue;
-    const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
-    return r.handler({ params, query, body });
+    let params;
+    try {
+      params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
+    } catch {
+      throw bad('Malformed URL'); // A-19: bad %-encoding is a 400, not a 500
+    }
+    return r.handler({ params, query, body, user, sessionToken });
   }
   return undefined;
 }

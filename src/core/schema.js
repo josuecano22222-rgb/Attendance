@@ -441,4 +441,48 @@ CREATE INDEX IF NOT EXISTS idx_emp_comp_credits_employee ON employee_comp_credit
     db.exec('ALTER TABLE leave_applications ADD COLUMN comp_credit_id INTEGER REFERENCES employee_comp_credits(id) ON DELETE SET NULL');
   }
 },
+// v8: user accounts and sessions for sign-in/roles (audit A-01), and compensatory
+// credits learn partial consumption: used_days tracks how much of a credit has been
+// spent (A-14) and source_attendance_id links a credit back to the attendance record
+// that earned it so it can be revoked when that record is deleted/changed (A-13).
+// Existing credits keep their consumed state, corrected to charge only the days the
+// funding application actually used (a half-day approval no longer burns a whole day).
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin', 'manager', 'viewer')),
+  employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+`);
+  if (!hasColumn('employee_comp_credits', 'used_days')) {
+    db.exec('ALTER TABLE employee_comp_credits ADD COLUMN used_days REAL NOT NULL DEFAULT 0 CHECK (used_days >= 0)');
+  }
+  if (!hasColumn('employee_comp_credits', 'source_attendance_id')) {
+    db.exec('ALTER TABLE employee_comp_credits ADD COLUMN source_attendance_id INTEGER REFERENCES attendance(id) ON DELETE SET NULL');
+  }
+  db.exec(`
+UPDATE employee_comp_credits SET used_days = days WHERE used_application_id IS NOT NULL;
+UPDATE employee_comp_credits
+   SET used_days = MIN(days, COALESCE((SELECT total_days FROM leave_applications WHERE id = used_application_id AND status = 'Approved'), days))
+ WHERE used_application_id IS NOT NULL;
+UPDATE employee_comp_credits
+   SET source_attendance_id = (SELECT id FROM attendance WHERE attendance.employee_id = employee_comp_credits.employee_id AND attendance.att_date = employee_comp_credits.earned_date)
+ WHERE source_attendance_id IS NULL;
+`);
+},
 ];

@@ -20,6 +20,14 @@ The interface is **icon-first**, built on a custom SVG icon system (53 icons on 
     HOST=0.0.0.0 npm start   # listen on all interfaces (only if you accept the exposure)
     npm run seed         # load demo data into data/attendance.sqlite
 
+## Sign-in and roles
+
+The web server and the desktop app both require sign-in. On the very first run the app asks you to create an administrator account (or set `ATTEND_ADMIN_PASSWORD` in the environment to bootstrap one named `admin` automatically). Passwords are hashed with scrypt; sessions are HttpOnly cookies that expire after 7 days.
+
+Three roles exist: **admin** (everything, including user accounts, settings and database backup/restore/reset), **manager** (day-to-day work, including deciding leave), and **viewer** (read-only). A user account may be linked to an employee record; when a linked user approves or rejects a leave application, that employee is recorded as the approver — the client cannot choose someone else. Admins manage accounts under Settings → User accounts. There is always at least one active admin: the last one cannot be demoted or deactivated.
+
+The server only answers requests whose `Host` header is loopback (or listed in `ALLOWED_HOSTS`, comma-separated). Preview/proxy hostnames such as `*.e2b.app` are **not** trusted implicitly; set `ATTEND_ALLOW_PREVIEW_HOSTS=1` only in throwaway preview sandboxes. Set `ATTEND_AUTO_BACKUP=1` to save a timestamped database backup on every startup (kept in a `backups` folder next to the database, newest 10 per kind); restore and database-reset always save a recovery backup first.
+
 ## Desktop (Electron)
 
     npm run desktop          # run the desktop app from source
@@ -27,7 +35,7 @@ The interface is **icon-first**, built on a custom SVG icon system (53 icons on 
     npm run desktop:dist:win     # NSIS installer (needs Windows or wine)
     npm run desktop:dist:mac     # DMG (needs macOS)
 
-The desktop app starts the same backend on a random localhost port and opens it in a window. Its database is in the per-user data folder (for example `~/.config/Attendance and Absence/attendance.sqlite`). Set `ATTEND_USER_DATA` to use another folder.
+The desktop app starts the same backend on a random localhost port and opens it in a window. Like the web app it starts with the sign-in screen (first run: create the administrator account). Its database is in the per-user data folder (for example `~/.config/Attendance and Absence/attendance.sqlite`). Set `ATTEND_USER_DATA` to use another folder.
 
 Desktop security settings: `contextIsolation`, `sandbox` and `nodeIntegration: false`. External links open in the system browser. The app icon is in `build/icon.png`.
 
@@ -66,11 +74,11 @@ Every data table supports search, sorting, column visibility, paging, selection,
 
 ## Resetting the database
 
-Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone: export CSV backups first if you need a record. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
+Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone from the app itself, but the reset first saves a timestamped recovery backup next to the database (and restore does the same before replacing data), so the previous state can be put back by copying that file over the database. Reset is admin-only. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
 
 ## Upgrading an existing database
 
-Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above. Version 4 removes holidays from the application entirely: the holiday tables and the `holiday_list_id` / `include_holidays` columns are dropped (all other data is kept), weekly offs come only from Settings, and leave is counted over working days only.
+Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above. Version 4 removes holidays from the application entirely: the holiday tables and the `holiday_list_id` / `include_holidays` columns are dropped (all other data is kept), weekly offs come only from Settings, and leave is counted over working days only. Version 8 adds the sign-in `users` and `sessions` tables and tracks compensatory-credit consumption (`used_days`, linked to the source attendance record) so credits can be spent and restored day-for-day.
 
 ## Daily attendance tracking and alerts
 
@@ -78,13 +86,12 @@ Databases are migrated automatically on startup (`PRAGMA user_version`). Version
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner (91 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
+    npm test     # Node 22 built-in test runner (183 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
                  # marital rules, leave-type audiences, database reset, the ten codes,
-                 # the v1→v2 migration, the HTTP API and the system-audit regressions)
+                 # the v1→v2 migration, the HTTP API, sign-in/roles and the audit-remediation regressions)
 
 ## Status and placeholders
 
 - The Linux AppImage and deb were built and the packaged app was launched and checked.
 - The Windows and macOS builds are configured but were not produced here. The Windows build needs Windows or wine. The macOS DMG needs macOS.
-- Replace the placeholder `author` / `maintainer` contact in `package.json` before distributing.
 - Code signing is not configured, and outbound email is queued in the outbox (Settings) rather than delivered — SMTP is not wired up.

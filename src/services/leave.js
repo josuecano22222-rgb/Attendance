@@ -4,6 +4,7 @@ import { bad, conflict, notFound } from '../core/errors.js';
 import { PRESENT_CODES, statusLabel } from '../core/statuses.js';
 import { fullName, employeeLabel } from './people.js';
 import { isRecurringDayOff } from './dayoffs.js';
+import { compCreditRemaining } from './leavesettings.js';
 
 export const ACTIVE_EMPLOYEE = ['Active', 'On Notice'];
 const floorHalf = (n) => Math.floor(n * 2) / 2;
@@ -263,6 +264,7 @@ export function periodBalances(db, employeeId, leaveTypeId, { excludeApplication
   }
   for (const app of apps.values()) {
     if (app.status !== 'Open' || app.id === Number(excludeApplicationId)) continue;
+    if (app.comp_credit_id) continue; // funded by a comp credit, never by the ledger (A-15)
     const bd = applicationBreakdown(db, app);
     for (const alloc of allocations) byId.get(alloc.id).pending += overlapDays(bd.breakdown, alloc);
   }
@@ -285,7 +287,7 @@ export function ledgerBalance(db, employeeId, leaveTypeId) {
 export function pendingDays(db, employeeId, leaveTypeId, excludeId = 0) {
   return db
     .prepare(`SELECT COALESCE(SUM(total_days), 0) AS v FROM leave_applications
-              WHERE employee_id = ? AND leave_type_id = ? AND status = 'Open' AND id <> ?`)
+              WHERE employee_id = ? AND leave_type_id = ? AND status = 'Open' AND id <> ? AND comp_credit_id IS NULL`)
     .get(employeeId, leaveTypeId, excludeId).v;
 }
 
@@ -354,6 +356,8 @@ export function resolveApprover(db, emp) {
  * Collects every rule violation for an application without writing.
  * mode 'submit' runs the submit-only rules (backdating, service length). mode 'approve' re-checks the rules that can change in between.
  */
+export const MAX_LEAVE_RANGE_DAYS = 732;
+
 export function validateApplication(db, clock, input, mode = 'submit') {
   const errors = [];
   const warnings = [];
@@ -368,6 +372,11 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   const halfDate = isHalf ? input.halfDayDate : null;
   if (!isDate(from) || !isDate(to)) errors.push('Enter valid from and to dates');
   else if (from > to) errors.push('The to date must be on or after the from date');
+  else if (daysBetween(from, to) + 1 > MAX_LEAVE_RANGE_DAYS) {
+    // Checked before any day-by-day work: a range to year 9999 once processed
+    // ~2.9M days (and a DB query per day) and stalled the whole server (A-09).
+    errors.push(`Leave range is too long (maximum ${MAX_LEAVE_RANGE_DAYS} days)`);
+  }
   if (!ACTIVE_EMPLOYEE.includes(emp.status)) errors.push(`${emp.first_name} is ${emp.status}, so leave cannot be applied`);
   if (!type.is_active) errors.push('This leave type is inactive');
   if (errors.length) return { errors, warnings, emp, type };
@@ -443,8 +452,14 @@ export function validateApplication(db, clock, input, mode = 'submit') {
   if (input.compCreditId) {
     compCredit = db.prepare('SELECT * FROM employee_comp_credits WHERE id = ?').get(Number(input.compCreditId));
     if (!compCredit || compCredit.employee_id !== emp.id) errors.push('Compensatory credit not found for this employee');
-    else if (compCredit.used_application_id) errors.push('This compensatory credit was already used');
-    else if (calc.days > compCredit.days) errors.push(`Compensatory credit covers ${compCredit.days} day(s); this leave needs ${calc.days}`);
+    else {
+      // Partial consumption (A-14): a 1-day credit can fund two half days. Remaining
+      // also subtracts other open applications' reservations, so one credit cannot
+      // be promised to two requests at submit time.
+      const remaining = compCreditRemaining(db, compCredit, Number(input.id ?? 0));
+      if (remaining <= 0) errors.push('This compensatory credit was already used');
+      else if (calc.days > remaining) errors.push(`Compensatory credit covers ${remaining} day(s); this leave needs ${calc.days}`);
+    }
   }
   const balanceBefore = ledgerBalance(db, emp.id, type.id);
   const pending = pendingDays(db, emp.id, type.id, Number(input.id ?? 0));
@@ -586,7 +601,7 @@ function assertDecidable(db, app, approverId) {
   }
 }
 
-export function approveLeave(db, clock, id, { approverId, note = '' }) {
+export function approveLeave(db, clock, id, { approverId, note = '', actor = null }) {
   return transaction(db, () => {
     const app = getApplication(db, id);
     assertDecidable(db, app, Number(approverId));
@@ -595,8 +610,8 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
     const v = validateApplication(db, clock, { ...app, employeeId: app.employee_id, leaveTypeId: app.leave_type_id, halfDay: !!app.half_day, halfDayDate: app.half_day_date, fromDate: app.from_date, toDate: app.to_date, id: app.id, approverId, compCreditId: app.comp_credit_id ?? null }, 'approve');
     if (v.errors.length) throw conflict(v.errors[0], v.errors);
     const balance = ledgerBalance(db, emp.id, type.id);
-    if (!app.comp_credit_id && !type.is_lwp && !type.allow_negative && balance < app.total_days) {
-      throw conflict(`Insufficient balance: ${balance} day(s) available, ${app.total_days} requested`, { balance, requested: app.total_days });
+    if (!app.comp_credit_id && !type.is_lwp && !type.allow_negative && balance < v.calc.days) {
+      throw conflict(`Insufficient balance: ${balance} day(s) available, ${v.calc.days} requested`, { balance, requested: v.calc.days });
     }
     const now = new Date().toISOString();
     const allocations = allocationPeriods(db, emp.id, type.id);
@@ -609,7 +624,7 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
       if (lastSeg && lastSeg.key === key) { lastSeg.to = day.date; lastSeg.days = roundDays(lastSeg.days + day.value); }
       else segments.push({ key, from: day.date, to: day.date, days: day.value });
     }
-    if (!segments.length) segments.push({ key: 0, from: app.from_date, to: app.to_date, days: app.total_days });
+    if (!segments.length) segments.push({ key: 0, from: app.from_date, to: app.to_date, days: v.calc.days });
     if (!app.comp_credit_id) {
       for (const seg of segments) {
         db.prepare(
@@ -619,21 +634,28 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
       }
     }
     applyLeaveToAttendance(db, app, v.calc, emp, now);
+    // A-16: the recalculated total replaces the stored one, so the application,
+    // the ledger debits above and the balance always agree after approval.
     db.prepare(
-      `UPDATE leave_applications SET status = 'Approved', decided_by = ?, decided_at = ?, decision_note = ?, approver_id = ?, updated_at = ? WHERE id = ?`,
-    ).run(approverId, now, String(note).slice(0, 500), approverId, now, app.id);
+      `UPDATE leave_applications SET status = 'Approved', total_days = ?, decided_by = ?, decided_at = ?, decision_note = ?, approver_id = ?, updated_at = ? WHERE id = ?`,
+    ).run(v.calc.days, approverId, now, String(note).slice(0, 500), approverId, now, app.id);
     if (app.comp_credit_id) {
-      const used = db.prepare('UPDATE employee_comp_credits SET used_application_id = ?, used_at = ? WHERE id = ? AND used_application_id IS NULL').run(app.id, now, app.comp_credit_id);
-      if (!used.changes) throw conflict('This compensatory credit was already used');
+      const credit = db.prepare('SELECT * FROM employee_comp_credits WHERE id = ?').get(app.comp_credit_id);
+      if (!credit) throw conflict('Compensatory credit not found');
+      const remaining = compCreditRemaining(db, credit, app.id);
+      if (v.calc.days > remaining) throw conflict(`Compensatory credit covers ${remaining} day(s); this leave needs ${v.calc.days}`);
+      const usedDays = roundDays(Number(credit.used_days ?? 0) + v.calc.days);
+      db.prepare('UPDATE employee_comp_credits SET used_days = ?, used_application_id = COALESCE(used_application_id, ?), used_at = COALESCE(used_at, ?) WHERE id = ?')
+        .run(usedDays, app.id, now, credit.id);
     }
-    audit(db, 'leave_application', app.id, 'approve', { by: approverId, days: app.total_days, compCreditId: app.comp_credit_id ?? null });
+    audit(db, 'leave_application', app.id, 'approve', { by: approverId, actor, days: v.calc.days, compCreditId: app.comp_credit_id ?? null });
     const updated = getApplication(db, app.id);
     notifyEmployee(db, updated, 'Approved');
     return updated;
   });
 }
 
-export function rejectLeave(db, clock, id, { approverId, note = '' }) {
+export function rejectLeave(db, clock, id, { approverId, note = '', actor = null }) {
   return transaction(db, () => {
     const app = getApplication(db, id);
     assertDecidable(db, app, Number(approverId));
@@ -641,7 +663,7 @@ export function rejectLeave(db, clock, id, { approverId, note = '' }) {
     const now = new Date().toISOString();
     db.prepare(`UPDATE leave_applications SET status = 'Rejected', decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ?`)
       .run(approverId, now, String(note).slice(0, 500), now, app.id);
-    audit(db, 'leave_application', app.id, 'reject', { by: approverId });
+    audit(db, 'leave_application', app.id, 'reject', { by: approverId, actor });
     const updated = getApplication(db, app.id);
     notifyEmployee(db, updated, 'Rejected', ` Reason: ${note}`);
     return updated;
@@ -670,7 +692,13 @@ export function cancelLeave(db, clock, id, { note = '' } = {}) {
       }
       attendanceChanged = reverseLeaveAttendance(db, app.id, now);
       if (app.comp_credit_id) {
-        db.prepare('UPDATE employee_comp_credits SET used_application_id = NULL, used_at = NULL WHERE id = ? AND used_application_id = ?').run(app.comp_credit_id, app.id);
+        const credit = db.prepare('SELECT * FROM employee_comp_credits WHERE id = ?').get(app.comp_credit_id);
+        if (credit) {
+          const restored = Math.max(0, roundDays(Number(credit.used_days ?? 0) - Number(app.total_days ?? 0)));
+          const other = db.prepare("SELECT id FROM leave_applications WHERE comp_credit_id = ? AND status = 'Approved' AND id <> ? ORDER BY id DESC LIMIT 1").get(app.comp_credit_id, app.id);
+          db.prepare('UPDATE employee_comp_credits SET used_days = ?, used_application_id = ?, used_at = ? WHERE id = ?')
+            .run(restored, other?.id ?? null, other ? credit.used_at : null, credit.id);
+        }
       }
     }
     db.prepare(`UPDATE leave_applications SET status = 'Cancelled', decision_note = ?, updated_at = ? WHERE id = ?`)
@@ -703,8 +731,8 @@ export function listApplications(db, f = {}) {
      JOIN leave_types t ON t.id = a.leave_type_id
      LEFT JOIN employees ap ON ap.id = a.approver_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-     ORDER BY a.from_date DESC, a.id DESC LIMIT 1000`,
-  ).all(...args);
+     ORDER BY a.from_date DESC, a.id DESC LIMIT ?`,
+  ).all(...args, (f.limit === 0 || f.limit === '0') ? -1 : Math.min(Math.max(Number(f.limit) || 1000, 1), 100000));
 }
 
 // ---------- leave types ----------
@@ -1108,6 +1136,41 @@ export function cancelPolicyAssignment(db, clock, id) {
   });
 }
 
+/**
+ * Reverses a direct (non-entitlement) allocation with an audited allocation_reversal
+ * ledger entry (A-08). Refused once part of the grant has been used, mirroring
+ * policy-assignment cancellation. Entitlement-created grants must be changed via
+ * the entitlement rule instead, or the next sync would simply recreate them.
+ */
+export function reverseAllocation(db, clock, id) {
+  return transaction(db, () => {
+    const alloc = db.prepare('SELECT * FROM leave_allocations WHERE id = ?').get(Number(id));
+    if (!alloc) throw notFound('Allocation not found');
+    if (alloc.status !== 'Submitted') throw conflict('This allocation is already cancelled');
+    const managed = db.prepare(
+      "SELECT 1 FROM leave_ledger WHERE source_type = 'leave_allocation' AND source_id = ? AND remarks LIKE 'Entitlement allocation%' LIMIT 1",
+    ).get(alloc.id);
+    if (managed) throw conflict('This allocation comes from an entitlement rule. Remove or edit the entitlement rule instead of reversing the grant.');
+    const type = getLeaveType(db, alloc.leave_type_id);
+    const credited = Number(db.prepare(
+      "SELECT COALESCE(SUM(leaves), 0) AS v FROM leave_ledger WHERE source_type = 'leave_allocation' AND source_id = ? AND transaction_type IN ('allocation', 'adjustment')",
+    ).get(alloc.id).v);
+    const period = periodBalances(db, alloc.employee_id, alloc.leave_type_id).find((p) => p.allocationId === alloc.id);
+    const after = (period ? period.balance : credited) - credited;
+    if (!type.allow_negative && after < 0) {
+      throw conflict(`Cannot reverse: ${type.name_en} has already been used. Cancel those leave applications first.`);
+    }
+    const now = clock.now();
+    db.prepare(
+      `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+       VALUES (?, ?, ?, ?, ?, 'allocation_reversal', 'leave_allocation', ?, ?, ?)`,
+    ).run(alloc.employee_id, alloc.leave_type_id, alloc.from_date, alloc.to_date, -credited, alloc.id, `Reverse allocation #${alloc.id}`, now);
+    db.prepare("UPDATE leave_allocations SET status = 'Cancelled' WHERE id = ?").run(alloc.id);
+    audit(db, 'leave_allocation', alloc.id, 'reverse', { employee: alloc.employee_id, days: credited });
+    return { reversed: alloc.id, days: credited };
+  });
+}
+
 export function createAllocation(db, clock, { employeeId, leaveTypeId, fromDate, toDate, leaves }) {
   return transaction(db, () => {
     const emp = getEmployee(db, employeeId);
@@ -1197,6 +1260,24 @@ export function bulkCommit(db, clock, f) {
 
 // ---------- ledger and block list ----------
 export function ledgerRows(db, f = {}) {
+  // Filters run in SQL (A-17): previously every ledger row was loaded into memory
+  // and filtered in JS. Running balances are computed over the filtered stream in
+  // ledger order; the screen cap applies unless the caller passes limit: 0 (exports).
+  const where = [];
+  const args = [];
+  const idFilter = (v, label) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw bad(`Invalid ${label} filter`);
+    return n;
+  };
+  const empId = idFilter(f.employeeId, 'employee');
+  if (empId !== null) { where.push('l.employee_id = ?'); args.push(empId); }
+  const typeId = idFilter(f.leaveTypeId, 'leave type');
+  if (typeId !== null) { where.push('l.leave_type_id = ?'); args.push(typeId); }
+  if (f.type) { where.push('l.transaction_type = ?'); args.push(String(f.type)); }
+  if (f.from) { where.push('l.to_date >= ?'); args.push(String(f.from)); }
+  if (f.to) { where.push('l.from_date <= ?'); args.push(String(f.to)); }
   const all = db.prepare(
     `SELECT l.*, e.employee_number, e.title, e.first_name, e.middle_name, e.last_name, e.family_name, e.full_name_ar,
             replace(replace(trim(e.first_name || ' ' || e.middle_name || ' ' || e.last_name || ' ' || e.family_name), '  ', ' '), '  ', ' ') AS employee_name,
@@ -1204,8 +1285,9 @@ export function ledgerRows(db, f = {}) {
      FROM leave_ledger l
      JOIN employees e ON e.id = l.employee_id
      JOIN leave_types t ON t.id = l.leave_type_id
+     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY l.id`,
-  ).all();
+  ).all(...args);
   const allocsByKey = new Map();
   for (const a of db.prepare('SELECT employee_id, leave_type_id, from_date, to_date FROM leave_allocations ORDER BY from_date, id').all()) {
     const key = `${a.employee_id}|${a.leave_type_id}`;
@@ -1221,13 +1303,8 @@ export function ledgerRows(db, f = {}) {
     running.set(key, roundDays((running.get(key) ?? 0) + r.leaves));
     r.running_balance = running.get(key);
   }
-  const rows = all.filter((r) =>
-    (!f.employeeId || r.employee_id === Number(f.employeeId)) &&
-    (!f.leaveTypeId || r.leave_type_id === Number(f.leaveTypeId)) &&
-    (!f.type || r.transaction_type === f.type) &&
-    (!f.from || r.to_date >= f.from) &&
-    (!f.to || r.from_date <= f.to));
-  return rows.reverse().slice(0, 2000);
+  const cap = f.limit === 0 || f.limit === '0' ? all.length : Math.max(1, Number(f.limit) || 2000);
+  return all.reverse().slice(0, cap);
 }
 
 export const blockListService = {
@@ -1236,7 +1313,12 @@ export const blockListService = {
   },
   create(db, raw) {
     if (!isDate(raw.fromDate) || !isDate(raw.toDate) || raw.fromDate > raw.toDate) throw bad('Enter a valid period');
-    const deptId = raw.departmentId ? Number(raw.departmentId) : null;
+    let deptId = null;
+    if (raw.departmentId !== null && raw.departmentId !== undefined && String(raw.departmentId).trim() !== '') {
+      const n = Number(raw.departmentId);
+      if (!Number.isInteger(n) || n <= 0) throw bad('Invalid department');
+      deptId = n;
+    }
     if (deptId && !db.prepare('SELECT 1 FROM departments WHERE id = ?').get(deptId)) throw bad('Department not found');
     const r = db.prepare('INSERT INTO leave_block_list (from_date, to_date, department_id, reason) VALUES (?,?,?,?)').run(
       raw.fromDate, raw.toDate, deptId, String(raw.reason ?? '').trim().slice(0, 200),

@@ -92,7 +92,7 @@ class TableTool {
     const bar = document.createElement('div');
     bar.className = 'tt-bar';
     bar.innerHTML = `
-      ${this.wrap.hasAttribute('data-tt-nosearch') ? '' : `<input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">`}
+      ${this.wrap.hasAttribute('data-tt-nosearch') ? '' : `<input type="search" class="tt-q" placeholder="${esc(t('pageSearch'))}" aria-label="${esc(t('pageSearch'))}">`}
       <span class="tt-count muted small" aria-live="polite"></span>
       <span class="tt-spacer"></span>
       <details class="tt-cols"><summary class="btn sm icon-only" aria-label="${esc(t('columns'))}" data-tip="${esc(t('columns'))}">${ic('columns')}</summary>
@@ -442,7 +442,8 @@ function enhanceSheetSelection(wrap) {
   rows.forEach((tr) => {
     const td = document.createElement('td');
     td.className = 'tt-c tt-select';
-    td.innerHTML = `<input type="checkbox" value="${esc(empIdOf(tr))}">`;
+    const name = tr.querySelector('.sticky-col-name')?.textContent?.trim() || empIdOf(tr) || '';
+    td.innerHTML = `<input type="checkbox" class="tt-sheet-row" value="${esc(empIdOf(tr))}" aria-label="${esc(t('selectEmployee'))} ${esc(name)}">`;
     tr.insertBefore(td, tr.firstChild);
   });
   const bar = document.createElement('div');

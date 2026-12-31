@@ -186,14 +186,16 @@ function normMarital(v) {
   return maritalAlias(s) ?? s;
 }
 
-function normDate(v) {
+function normDate(v, format = 'DMY') {
   const s = String(v ?? '').trim();
   if (!s) return '';
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const m = s.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
   if (m) {
     const [, a, b, y] = m.map(Number);
-    const [d, mo] = a > 12 ? [a, b] : [a, b]; // dd/mm/yyyy (common in EN/AR sheets)
+    // A-22: ambiguous slash dates follow the importer's chosen format (default
+    // DMY, common in EN/AR sheets); an impossible first component flips over.
+    const [d, mo] = format === 'MDY' && a <= 12 ? [b, a] : [a, b];
     return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
   if (/^\d{5}(\.\d+)?$/.test(s)) {
@@ -271,8 +273,8 @@ function planEmployees(db, payload) {
       departmentId: null,
       reportsToId: null,
       leaveApproverId: null,
-      joiningDate: normDate(get(cells, 'joiningDate')),
-      relievingDate: normDate(get(cells, 'relievingDate')) || null,
+      joiningDate: normDate(get(cells, 'joiningDate'), options.dateFormat),
+      relievingDate: normDate(get(cells, 'relievingDate'), options.dateFormat) || null,
       email: get(cells, 'email'),
       phone: get(cells, 'phone'),
       deviceId: get(cells, 'deviceId'),
@@ -379,6 +381,8 @@ export function previewEmployees(db, payload) {
     rows: plan.map((p) => ({
       row: p.row, status: p.status, errors: p.errors, warnings: p.warnings,
       employeeNumber: p.employeeNumber, label: p.label, department: p.department,
+      // Parsed dates are shown in the preview so the chosen format is verifiable (A-22).
+      joiningDate: p.raw?.joiningDate ?? null, relievingDate: p.raw?.relievingDate ?? null,
     })),
     summary: summarize(plan),
   };

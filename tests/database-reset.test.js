@@ -51,8 +51,8 @@ describe('database reset (Settings → Database → Erase all data)', () => {
     assert.equal(settings.timezone, 'Europe/Amsterdam');
     assert.equal(settings.employee_series_next, '1');
 
-    // Schema untouched: still v7, and id sequences restart at 1.
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+    // Schema untouched: still v8, and id sequences restart at 1.
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
     for (const gone of ['branches', 'designations']) {
       assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(gone), undefined, `${gone} table is gone`);
     }

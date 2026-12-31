@@ -6,11 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { createContext } from './app.js';
 import { buildRoutes, dispatch } from './http/routes.js';
 import { AppError } from './core/errors.js';
+import { hasUsers, userForSession, bootstrapAdmin } from './services/auth.js';
+import { saveAutoBackup } from './services/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
 const TOKEN_COOKIE = 'attendance_token';
+const SESSION_COOKIE = 'attendance_session';
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /**
@@ -29,7 +32,9 @@ function isAllowedHost(hostname, allowed) {
   const h = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!h) return false;
   if (allowed.has(h)) return true;
-  if (h.endsWith('.e2b.app')) return true; // Arena preview proxy host
+  // A-32: preview proxy hostnames are NOT implicitly trusted anymore. The sandbox
+  // preview (and similar) must opt in explicitly with ATTEND_ALLOW_PREVIEW_HOSTS=1.
+  if (process.env.ATTEND_ALLOW_PREVIEW_HOSTS === '1' && h.endsWith('.e2b.app')) return true;
   for (const pat of allowed) {
     if (pat.startsWith('*.') && h.endsWith(pat.slice(1))) return true;
   }
@@ -79,8 +84,29 @@ function setTokenCookie(res, token) {
   res.setHeader('Set-Cookie', `${TOKEN_COOKIE}=${token}; Path=/; SameSite=Strict; Max-Age=86400`);
 }
 
-export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT, 'data', 'attendance.sqlite'), allowedHosts = [] } = {}) {
+function roleViolation(method, pathname, role) {
+  const adminOnly =
+    pathname.startsWith('/api/users') ||
+    (pathname === '/api/settings/backup' && method === 'GET') ||
+    (pathname === '/api/settings' && method === 'PUT') ||
+    (pathname === '/api/settings/restore' && method === 'POST') ||
+    (pathname === '/api/settings/reset-database' && method === 'POST') ||
+    (pathname === '/api/reports/year-end-carryover' && method === 'POST');
+  if (adminOnly) return role === 'admin' ? null : 'This action requires an administrator';
+  if (WRITE_METHODS.has(method) && role === 'viewer') return 'Viewers cannot make changes';
+  return null;
+}
+
+export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT, 'data', 'attendance.sqlite'), allowedHosts = [], requireAuth = false, backupDir } = {}) {
   const ctx = createContext(dbFile);
+  ctx.dbFile = dbFile;
+  ctx.requireAuth = requireAuth;
+  ctx.backupDir = backupDir ?? (dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'backups') : undefined);
+  try { bootstrapAdmin(ctx.db); } catch (e) { console.warn('[auth] Admin bootstrap from environment skipped:', e.message); }
+  if (process.env.ATTEND_AUTO_BACKUP === '1' && dbFile !== ':memory:') {
+    try { console.log(`[backup] Startup backup saved: ${saveAutoBackup(ctx.db, ctx.backupDir, 'startup')}`); }
+    catch (e) { console.warn('[backup] Startup backup skipped:', e.message); }
+  }
   const routes = buildRoutes(ctx);
   const publicDir = path.join(ROOT, 'public');
   const attendanceToken = randomBytes(32).toString('hex');
@@ -95,7 +121,27 @@ export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT,
         if (req.method === 'GET') setTokenCookie(res, attendanceToken);
         const body = await readBody(req, url.pathname === '/api/settings/restore' ? 25_000_000 : url.pathname.startsWith('/api/import/') ? 15_000_000 : 1_000_000);
         const query = Object.fromEntries(url.searchParams.entries());
-        const result = await dispatch(routes, req.method, url.pathname, query, body);
+        // A-01: sign-in and roles. Auth is required when the deployment asks for it
+        // (web server / desktop pass requireAuth) or once any user account exists.
+        // /api/auth/* stays reachable for sign-in, setup and logout; the per-launch
+        // CSRF token guard above still applies to every write.
+        const sessionToken = cookieValue(req, SESSION_COOKIE);
+        const sessionUser = userForSession(ctx.db, sessionToken);
+        const isAuthPath = url.pathname.startsWith('/api/auth/');
+        if ((requireAuth || hasUsers(ctx.db)) && !isAuthPath && !sessionUser) {
+          return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'Sign in required' } });
+        }
+        if (sessionUser && !isAuthPath) {
+          const violation = roleViolation(req.method, url.pathname, sessionUser.role);
+          if (violation) return sendJson(res, 403, { error: { code: 'FORBIDDEN', message: violation } });
+        }
+        const result = await dispatch(routes, req.method, url.pathname, query, body, sessionUser, sessionToken);
+        if (result?.sessionCookie) {
+          res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${result.sessionCookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800`);
+        }
+        if (result?.clearSession) {
+          res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+        }
         if (result === undefined) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } });
         if (result && result.file) {
           res.writeHead(200, { 'Content-Type': result.contentType, 'Content-Disposition': `attachment; filename="${result.filename}"` });
@@ -181,7 +227,7 @@ function serveStatic(dir, pathname, res, token) {
 // Run directly: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 4000);
-  const { server } = createServer();
+  const { server } = createServer({ requireAuth: true });
   const host = process.env.HOST ?? '127.0.0.1';
   server.listen(port, host, () => {
     console.log(`Attendance & Absence running at http://localhost:${port}  (bound to ${host})`);
