@@ -285,10 +285,23 @@ describe('audit UI invariants (static checks for the browser-observed defects)',
       assert.ok(!/(?<![\w.])confirm\s*\(/.test(pub(f)), `${f} uses the styled confirmAction`);
     }
   });
-  test('D09/D41: table tool yields to page actions and gates selection on a bulk API', () => {
+  test('D09 + universal selection: page actions detected; every table gets selection checkboxes', () => {
     const tables = pub('tables.js');
     assert.ok(tables.includes('this.pageActions'), 'page-declared actions detected');
-    assert.ok(tables.includes('this.hasSelection = !!this.api'), 'selection only where a bulk action exists');
+    assert.ok(tables.includes('this.hasSelection = true'), 'selection enabled on every enhanced table');
+    assert.ok(tables.includes('tt-all'), 'header bulk-select checkbox present');
+    assert.ok(tables.includes("this.wrap.hasAttribute('data-tt-actions')"), 'init uses this.wrap (a bare wrap threw and silently disabled all table tools)');
+    assert.ok(tables.includes('this.pageActions = this.rows.some'), 'constructor uses this.rows (a bare rows threw before init could run)');
+    assert.ok(tables.includes("closest('.dialog, .overlay')"), 'dialog tables are excluded from enhancement');
+    assert.ok(tables.includes('enhanceSheetSelection'), 'monthly sheet matrix gets checkbox selection too');
+  });
+  test('fixed shell: page title and filter/tool bars stick while only the content scrolls', () => {
+    const css = pub('styles.css');
+    assert.ok(css.includes('.page-head'), 'pinned page-title styles present');
+    assert.ok(css.includes('position: sticky'), 'sticky positioning used for shell chrome');
+    assert.ok(css.includes('top: var(--ph, 0px)'), 'toolbars stick beneath the measured title height');
+    assert.ok(pub('core.js').includes('class="page-head"'), 'head() wraps the title in the pinned container');
+    assert.ok(pub('app.js').includes('pinShellBars'), 'app stacks the pinned bars by measured height after each render');
   });
   test('D12/D13: required leave-type select; assignment period must be confirmed', () => {
     const leave = pub('pages-leave.js');

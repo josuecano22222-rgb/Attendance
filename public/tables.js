@@ -37,9 +37,9 @@ class TableTool {
     // Tables without a real id still get selection and export; they never reach the API (no data-api).
     if (!this.api) this.rows.forEach((tr, i) => { if (rowIdOf(tr) === null) tr.dataset.id = `row-${i}`; });
     this.hasIds = this.rows.some((tr) => rowIdOf(tr) !== null);
-    this.hasSelection = !!this.api; // selection checkboxes only where a bulk action exists (D41)
+    this.hasSelection = true; // every table gets individual + header bulk-selection checkboxes
     this.offset = this.hasSelection ? 1 : 0;
-    this.pageActions = rows.some((tr) => tr.querySelector('td.actions') || tr.querySelector('[data-et],[data-dt],[data-de],[data-dd],[data-bd],[data-me],[data-md],[data-sub],[data-rename],[data-delp],[data-cancel],[data-daily-edit],[data-daily-mark],[data-act]'));
+    this.pageActions = this.rows.some((tr) => tr.querySelector('td.actions') || tr.querySelector('[data-et],[data-dt],[data-de],[data-dd],[data-bd],[data-me],[data-md],[data-sub],[data-rename],[data-delp],[data-cancel],[data-daily-edit],[data-daily-mark],[data-act]'));
     this.key = `tt:${location.hash.split('?')[0]}|${index}|${this.labels.join('|').slice(0, 120)}`;
     const saved = this.load();
     this.state = { q: '', sort: null, page: 0, size: saved.size ?? 25, hidden: new Set(saved.hidden ?? []), selected: new Set(), last: null };
@@ -66,7 +66,7 @@ class TableTool {
       });
     }
     // actions column — only when the page did not declare its own (D09)
-    if (!this.pageActions && !wrap.hasAttribute('data-tt-actions')) {
+    if (!this.pageActions && !this.wrap.hasAttribute('data-tt-actions')) {
     const ath = document.createElement('th');
     ath.className = 'tt-c tt-act';
     ath.setAttribute('aria-label', t('actions') || '');
@@ -424,9 +424,70 @@ class TableTool {
 }
 
 /** Upgrades every eligible table in `root`. Safe to call again after a re-render: each table is only upgraded once. */
+/** Monthly sheet matrix: checkbox selection only (no search/sort/paging — the matrix stays whole). */
+function enhanceSheetSelection(wrap) {
+  if (wrap.dataset.ttSheet) return;
+  const table = wrap.querySelector(':scope > table');
+  if (!table?.tHead || !table.tBodies[0]) return;
+  wrap.dataset.ttSheet = '1';
+  wrap.classList.add('tt-sheet-sel');
+  const headRow = table.tHead.rows[0];
+  const empIdOf = (tr) => { const a = tr.querySelector('a[href^="#/employees/"]'); return a ? a.getAttribute('href').split('/').pop() : null; };
+  const rows = [...table.tBodies[0].rows].filter((tr) => empIdOf(tr) !== null);
+  if (!rows.length) return;
+  const th = document.createElement('th');
+  th.className = 'tt-c tt-select';
+  th.innerHTML = `<input type="checkbox" aria-label="${esc(t('selectAll'))}">`;
+  headRow.insertBefore(th, headRow.firstChild);
+  rows.forEach((tr) => {
+    const td = document.createElement('td');
+    td.className = 'tt-c tt-select';
+    td.innerHTML = `<input type="checkbox" value="${esc(empIdOf(tr))}">`;
+    tr.insertBefore(td, tr.firstChild);
+  });
+  const bar = document.createElement('div');
+  bar.className = 'tt-sel';
+  bar.hidden = true;
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', t('selected'));
+  bar.innerHTML = `<strong class="tt-selcount"></strong>
+    <button type="button" class="btn sm icon-only" data-sh="clear" aria-label="${esc(t('clearSelection'))}" data-tip="${esc(t('clearSelection'))}">${ic('x')}</button>
+    <button type="button" class="btn sm icon-only" data-sh="export-sel" aria-label="${esc(t('exportSelected'))}" data-tip="${esc(t('exportSelected'))}">${ic('download')}</button>`;
+  wrap.before(bar);
+  const boxes = () => [...wrap.querySelectorAll('tbody input[type=checkbox]')];
+  const sync = () => {
+    const all = boxes();
+    const sel = all.filter((b) => b.checked);
+    bar.hidden = sel.length === 0;
+    bar.querySelector('.tt-selcount').textContent = `${sel.length} ${t('selected')}`;
+    const head = th.querySelector('input');
+    head.checked = sel.length > 0 && sel.length === all.length;
+    head.indeterminate = sel.length > 0 && sel.length < all.length;
+    rows.forEach((tr) => tr.classList.toggle('tt-selected', tr.querySelector('input[type=checkbox]')?.checked));
+  };
+  th.querySelector('input').addEventListener('change', (e) => { boxes().forEach((b) => { b.checked = e.target.checked; }); sync(); });
+  wrap.addEventListener('change', (e) => { if (e.target.matches('tbody input[type=checkbox]')) sync(); });
+  bar.querySelector('[data-sh="clear"]').addEventListener('click', () => { boxes().forEach((b) => { b.checked = false; }); sync(); });
+  bar.querySelector('[data-sh="export-sel"]').addEventListener('click', () => {
+    const ids = new Set(boxes().filter((b) => b.checked).map((b) => b.value));
+    const cols = [...headRow.cells].map((c, i) => ({ c, i })).filter(({ c }) => !c.classList.contains('tt-c'));
+    const escCsv = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = `'${x}`; x = x.replace(/"/g, '""'); return /[",\n]/.test(x) ? `"${x}"` : x; };
+    const lines = [cols.map(({ c }) => escCsv(cellText(c))).join(',')];
+    rows.forEach((tr) => { if (!ids.has(empIdOf(tr))) return; lines.push(cols.map(({ i }) => escCsv(cellText(tr.cells[i]))).join(',')); });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([String.fromCharCode(0xFEFF) + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `monthly-sheet-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  });
+}
+
 export function enhanceTables(root) {
   $$('.table-wrap', root).forEach((wrap, i) => {
-    if (wrap.dataset.tt || wrap.classList.contains('sheet') || wrap.closest('.modal')) return;
+    if (wrap.dataset.tt) return;
+    if (wrap.classList.contains('sheet')) { try { enhanceSheetSelection(wrap); } catch (e) { console.warn('sheet selection skipped', e); } return; }
+    if (wrap.closest('.dialog, .overlay')) return; // dialogs keep their own controls (no .modal class exists)
     const table = wrap.querySelector(':scope > table');
     if (!table || !table.tHead || !table.tBodies[0] || table.tBodies[0].rows.length === 0) return;
     if (table.querySelector('input[type=checkbox]')) return; // the table already has its own selection

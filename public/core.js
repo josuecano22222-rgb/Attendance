@@ -373,7 +373,7 @@ export function segbar(parts, label = '') {
   return `<div class="segbar" role="img" aria-label="${esc(label)}">${list.map((p) => `<i style="flex:${Number(p.value)} 1 0;background:${esc(p.color)}" title="${esc(p.label)}: ${num(p.value)} (${Math.round((Number(p.value) / total) * 100)}%)"></i>`).join('')}</div>`;
 }
 
-export const head = (title, crumb, actions = '', desc = '') => `<div class="crumbs">${/^\s*<a\s/i.test(String(crumb)) ? crumb : esc(crumb)}</div><div class="row" style="justify-content:space-between;margin-bottom:14px"><h1 style="margin:0">${esc(title)}</h1><div class="row">${actions}</div></div>${desc ? `<p class="page-desc">${esc(desc)}</p>` : ''}`;
+export const head = (title, crumb, actions = '', desc = '') => `<div class="page-head"><div class="crumbs">${/^\s*<a\s/i.test(String(crumb)) ? crumb : esc(crumb)}</div><div class="row" style="justify-content:space-between;margin-bottom:0"><h1 style="margin:0">${esc(title)}</h1><div class="row">${actions}</div></div></div>${desc ? `<p class="page-desc">${esc(desc)}</p>` : ''}`;
 export const parseHash = () => {
   const h = location.hash.replace(/^#/, '') || '/dashboard';
   const [path, query = ''] = h.split('?');

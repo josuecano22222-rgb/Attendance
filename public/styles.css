@@ -512,3 +512,20 @@ main#main::-webkit-scrollbar-track, aside.side::-webkit-scrollbar-track, .table-
 .sheet-strip .ss-legend .tot { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--ink); }
 .sheet-strip .ss-legend .tot b { color: var(--c); font-family: ui-monospace, monospace; }
 .sheet tfoot .sticky-col-title, .sheet tfoot .sticky-col-name { z-index: 4; background: var(--surface-2); }
+
+/* ---------- fixed shell chrome: pinned title + pinned filter/tool bars ----------
+   Sidebar and topbar already live outside the main scroller; the page title
+   (page-head) and every filter/toolbar stick at the top and only the content
+   below them scrolls. --ph = measured page-head height (app.js). */
+.page-head { position: sticky; top: -16px; z-index: 30; margin: -16px -20px 10px; padding: 16px 20px 9px; background: var(--bg); border-bottom: 1px solid var(--border); }
+main#main .filters, main#main .tt-bar, main#main .tt-sel, main#main .emp-tools {
+  position: sticky; top: var(--ph, 0px); z-index: 25;
+}
+main#main .filters { background: var(--bg); padding-top: 8px; padding-bottom: 8px; }
+main#main .tt-bar { background: var(--bg); padding-top: 6px; padding-bottom: 6px; margin-top: 0; }
+main#main .emp-tools { background: var(--bg); }
+.dialog { --ph: 0px; }
+/* monthly sheet with selection column: frozen offsets shift by the checkbox column */
+.sheet.tt-sheet-sel .sticky-col-title { left: 40px; }
+.sheet.tt-sheet-sel .sticky-col-name { left: 150px; }
+.sheet.tt-sheet-sel .tt-select { min-width: 40px; }
