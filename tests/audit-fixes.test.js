@@ -315,8 +315,12 @@ describe('cargo first, then the name (designation before the person, everywhere)
     const row = sheet.rows.find((r) => r.id === e.id);
     assert.equal(row.designationEn, 'Engineer');
     assert.equal(row.designationAr, 'مهندس');
-    const empInfo = new Map([[e.id, { name: 'Eve', surname: 'Stone', location: 'HQ', designation: 'Engineer' }]]);
-    const table = monthlyTable({ rows: [row] }, empInfo);
+    const empInfo = new Map([[e.id, { name: 'Eve', surname: 'Stone', location: 'HQ', designation: 'Engineer', designationAr: 'مهندس' }]]);
+    const table = monthlyTable({ rows: [row] }, empInfo, 'en');
+    const tableAr = monthlyTable({ rows: [row] }, empInfo, 'ar');
+    assert.deepEqual(tableAr.columns.slice(0, 5).map((c) => c.label), ['م', 'الموقع', 'المسمى الوظيفي', 'الاسم', 'العائلة'], 'register column names in Arabic');
+    assert.equal(tableAr.columns[36].label, 'الحضور (P)');
+    assert.equal(tableAr.rows[0][2].v, 'مهندس', 'Arabic designation value in Arabic mode');
     assert.equal(table.columns[2].label, 'Designation');
     assert.ok(table.columns.findIndex((c) => c.label === 'Designation') < table.columns.findIndex((c) => c.label === 'Name'), 'cargo column precedes the name column');
     assert.equal(table.rows[0][2].v, 'Engineer');

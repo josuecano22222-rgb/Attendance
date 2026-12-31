@@ -27,7 +27,7 @@ describe('exports: formats and customizable header/footer', () => {
     cells[3] = { code: 'LV' };
     const sheet = { rows: [{ id: 7, employee_number: 'E7', name: 'Full Name', cells }] };
     const empInfo = new Map([[7, { name: 'Full', surname: 'Name', location: 'Head Office', designation: 'Engineer' }]]);
-    const { columns, rows } = monthlyTable(sheet, empInfo);
+    const { columns, rows } = monthlyTable(sheet, empInfo, 'en');
     assert.equal(columns.length, 5 + 31 + 10);
     assert.deepEqual(columns.slice(0, 5).map((c) => c.label), ['No.', 'Location', 'Designation', 'Name', 'Surname']);
     assert.equal(columns[5].label, '1');
@@ -69,7 +69,7 @@ describe('exports: formats and customizable header/footer', () => {
 
       const hdr = 'line1=Acme%20Corp&line2=Staff%20List&footer=Confidential&showDate=1&pageNumbers=1';
 
-      const csv = await getBuf(`/api/export/employees?format=csv&${hdr}`);
+      const csv = await getBuf(`/api/export/employees?format=csv&lang=en&${hdr}`);
       assert.equal(csv.status, 200);
       assert.deepEqual([...csv.buf.slice(0, 3)], [0xef, 0xbb, 0xbf], 'CSV keeps the UTF-8 BOM');
       const csvText = csv.buf.toString('utf8');
@@ -77,7 +77,7 @@ describe('exports: formats and customizable header/footer', () => {
       assert.match(csvText, /Employee ID,Designation,Name/, 'cargo column comes before the name');
       assert.match(csvText, /Confidential\r\n$/);
 
-      const xlsx = await getBuf(`/api/export/employees?format=xlsx&${hdr}`);
+      const xlsx = await getBuf(`/api/export/employees?format=xlsx&lang=en&${hdr}`);
       assert.equal(xlsx.status, 200);
       assert.match(xlsx.type, /spreadsheetml/);
       assert.equal(xlsx.buf.slice(0, 2).toString(), 'PK');
@@ -90,7 +90,7 @@ describe('exports: formats and customizable header/footer', () => {
       assert.ok(!dataRow[1], 'the Designation column precedes the name and is empty in this fixture');
       assert.ok(dataRow[2].includes('Ada') && dataRow[2].includes('Lovelace'), 'employee name lands in the Name column');
 
-      const pdf = await getBuf(`/api/export/employees?format=pdf&${hdr}`);
+      const pdf = await getBuf(`/api/export/employees?format=pdf&lang=en&${hdr}`);
       assert.equal(pdf.status, 200);
       assert.match(pdf.type, /pdf/);
       assert.equal(pdf.buf.slice(0, 4).toString(), '%PDF');
@@ -197,7 +197,7 @@ describe('exports: formats and customizable header/footer', () => {
 
       const month = today.slice(0, 7);
       const dayNum = Number(today.slice(8, 10));
-      const res = await fetch(`${base}/api/export/monthly?format=xlsx&month=${month}&line1=Acme&line2=Monthly%20Attendance`);
+      const res = await fetch(`${base}/api/export/monthly?format=xlsx&month=${month}&lang=en&line1=Acme&line2=Monthly%20Attendance`);
       assert.equal(res.status, 200);
       const ws = await loadXlsx(Buffer.from(await res.arrayBuffer()));
       const headerRow = findHeaderRow(ws, 'No.');
@@ -217,10 +217,16 @@ describe('exports: formats and customizable header/footer', () => {
       assert.equal(eveRow[5 + dayNum - 1], 'P', 'today\'s code lands on its day column');
       assert.equal(eveRow[36], 1, 'Attendance (P) count column totals the month');
 
-      const pdfRes = await fetch(`${base}/api/export/monthly?format=pdf&month=${month}&line1=Acme&line2=Monthly%20Attendance&pageNumbers=1`);
+      const pdfRes = await fetch(`${base}/api/export/monthly?format=pdf&month=${month}&lang=en&line1=Acme&line2=Monthly%20Attendance&pageNumbers=1`);
       assert.equal(pdfRes.status, 200);
       const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
       assert.equal(pdfBuf.slice(0, 4).toString(), '%PDF');
+
+      // Column names are Arabic by default; English only when explicitly requested.
+      const csvAr = await (await fetch(`${base}/api/export/monthly?format=csv&month=${month}`)).text();
+      assert.ok(csvAr.includes('الرقم الوظيفي,المسمى الوظيفي,الاسم,'), 'monthly CSV headers are Arabic by default, cargo before name');
+      const empAr = await (await fetch(`${base}/api/export/employees?format=csv`)).text();
+      assert.ok(empAr.includes('الرقم الوظيفي,المسمى الوظيفي,الاسم,'), 'employees CSV headers are Arabic by default');
 
     } finally {
       srv.server.close();

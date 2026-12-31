@@ -197,7 +197,12 @@ export function buildRoutes({ db, clock }) {
     const opts = exportOptions(c.query);
     const today = clock.today();
     if (format === 'csv') {
-      const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Designation', value: (r) => r.designationEn ?? '' }, { label: 'Name', value: (r) => r.name }];
+      const ar = opts.lang === 'ar';
+      const cols = [
+        { label: ar ? 'الرقم الوظيفي' : 'Employee ID', value: (r) => r.employee_number },
+        { label: ar ? 'المسمى الوظيفي' : 'Designation', value: (r) => (ar ? (r.designationAr ?? r.designationEn ?? '') : (r.designationEn ?? '')) },
+        { label: ar ? 'الاسم' : 'Name', value: (r) => r.name },
+      ];
       sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
       return {
         csv: true, filename: `monthly-${sheet.month}.csv`,
@@ -205,15 +210,16 @@ export function buildRoutes({ db, clock }) {
       };
     }
     const branchNames = new Map(db.prepare('SELECT id, name_en FROM branches').all().map((b) => [b.id, b.name_en]));
-    const desigNames = new Map(db.prepare('SELECT id, name_en FROM designations').all().map((d) => [d.id, d.name_en]));
+    const desigNames = new Map(db.prepare('SELECT id, name_en, name_ar FROM designations').all().map((d) => [d.id, d]));
     const empInfo = new Map(db.prepare('SELECT id, first_name, middle_name, last_name, family_name, branch_id, designation_id FROM employees').all().map((e) => [e.id, {
       name: `${e.first_name} ${e.middle_name}`.trim(),
       surname: `${e.last_name} ${e.family_name}`.trim(),
       location: e.branch_id ? (branchNames.get(e.branch_id) ?? '') : '',
-      designation: e.designation_id ? (desigNames.get(e.designation_id) ?? '') : '',
+      designation: e.designation_id ? (desigNames.get(e.designation_id)?.name_en ?? '') : '',
+      designationAr: e.designation_id ? (desigNames.get(e.designation_id)?.name_ar ?? '') : '',
     }]));
     const built = await buildExport(format, {
-      ...monthlyTable(sheet, empInfo), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
+      ...monthlyTable(sheet, empInfo, opts.lang), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
     });
     return { file: true, filename: `monthly-${sheet.month}.${built.ext}`, contentType: built.contentType, body: built.body };
   });
@@ -222,27 +228,34 @@ export function buildRoutes({ db, clock }) {
     const f = c.query;
     const cols = {
       employees: [
-        { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' },
-        { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
-        { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' },
-        { label: 'Status', value: 'status' }, { label: 'Marital status', value: 'marital_status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
+        { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Name', labelAr: 'الاسم', value: 'full_name' }, { labelEn: 'Name (AR)', labelAr: 'الاسم بالعربية', value: 'full_name_ar' },
+        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' }, { labelEn: 'Branch', labelAr: 'الفرع', value: 'branch_en' },
+        { labelEn: 'Status', labelAr: 'الحالة', value: 'status' }, { labelEn: 'Marital status', labelAr: 'الحالة الاجتماعية', value: 'marital_status' }, { labelEn: 'Joining date', labelAr: 'تاريخ التعيين', value: 'joining_date' }, { labelEn: 'Email', labelAr: 'البريد الإلكتروني', value: 'email' }, { labelEn: 'Phone', labelAr: 'الهاتف', value: 'phone' },
       ],
       attendance: [
-        { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' },
-        { label: 'Status name', value: (r) => STATUSES.find((s) => s.code === r.status)?.en ?? r.status },
-        { label: 'Leave type', value: 'leave_type_en' }, { label: 'Late', value: (r) => (r.late_entry ? 'Yes' : '') }, { label: 'Early exit', value: (r) => (r.early_exit ? 'Yes' : '') }, { label: 'Source', value: 'source' },
+        { labelEn: 'Date', labelAr: 'التاريخ', value: 'att_date' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' }, { labelEn: 'Status', labelAr: 'الحالة', value: 'status' },
+        { labelEn: 'Status name', labelAr: 'اسم الحالة', value: (r, ar) => STATUSES.find((s) => s.code === r.status)?.[ar ? 'ar' : 'en'] ?? r.status },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'leave_type_en' }, { labelEn: 'Late', labelAr: 'تأخير', value: (r, ar) => (r.late_entry ? (ar ? 'نعم' : 'Yes') : '') }, { labelEn: 'Early exit', labelAr: 'انصراف مبكر', value: (r, ar) => (r.early_exit ? (ar ? 'نعم' : 'Yes') : '') }, { labelEn: 'Source', labelAr: 'المصدر', value: 'source' },
       ],
       'leave-applications': [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
-        { label: 'Half day', value: (r) => (r.half_day ? r.half_day_date : '') }, { label: 'Days', value: 'total_days' },
-        { label: 'Status', value: 'status' }, { label: 'Approver', value: 'approver_name' }, { label: 'Reason', value: 'reason' },
+        { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
+        { labelEn: 'Half day', labelAr: 'نصف يوم', value: (r) => (r.half_day ? r.half_day_date : '') }, { labelEn: 'Days', labelAr: 'الأيام', value: 'total_days' },
+        { labelEn: 'Status', labelAr: 'الحالة', value: 'status' }, { labelEn: 'Approver', labelAr: 'المعتمِد', value: 'approver_name' }, { labelEn: 'Reason', labelAr: 'السبب', value: 'reason' },
       ],
       ledger: [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
-        { label: 'Leaves', value: 'leaves' }, { label: 'Transaction', value: 'transaction_type' }, { label: 'Running balance', value: 'running_balance' },
+        { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Designation', labelAr: 'المسمى الوظيفي', value: (r, ar) => (ar ? (r.designation_ar ?? r.designation_en ?? '') : (r.designation_en ?? '')) },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
+        { labelEn: 'Leaves', labelAr: 'أيام الإجازة', value: 'leaves' }, { labelEn: 'Transaction', labelAr: 'نوع الحركة', value: 'transaction_type' }, { labelEn: 'Running balance', labelAr: 'الرصيد المتراكم', value: 'running_balance' },
       ],
     };
     if (!cols[resource]) throw notFound('Unknown export');
@@ -254,9 +267,10 @@ export function buildRoutes({ db, clock }) {
     else if (resource === 'attendance') rows = att.listAttendance(db, f);
     else if (resource === 'leave-applications') rows = leave.listApplications(db, f);
     else rows = leave.ledgerRows(db, f);
+    const ar = opts.lang === 'ar';
     const table = {
-      columns: cols[resource].map((x) => ({ label: x.label })),
-      rows: rows.map((r) => cols[resource].map((x) => (typeof x.value === 'function' ? x.value(r) : (r[x.value] ?? '')))),
+      columns: cols[resource].map((x) => ({ label: ar ? x.labelAr : x.labelEn })),
+      rows: rows.map((r) => cols[resource].map((x) => (typeof x.value === 'function' ? x.value(r, ar) : (r[x.value] ?? '')))),
       opts, today, title: resource,
     };
     if (format === 'csv') return { csv: true, filename: `${resource}-${today}.csv`, body: buildCsv(table) };

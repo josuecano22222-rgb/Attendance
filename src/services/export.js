@@ -22,6 +22,8 @@ const asBool = (v) => v === '1' || v === 1 || v === true;
 export function exportOptions(query = {}) {
   const str = (v) => String(v ?? '').trim().slice(0, 300);
   return {
+    // Column names in Arabic unless English is explicitly requested.
+    lang: str(query.lang) === 'en' ? 'en' : 'ar',
     line1: str(query.line1),
     line2: str(query.line2),
     footer: str(query.footer),
@@ -414,16 +416,16 @@ export async function buildExport(format, table) {
 
 // ---------- monthly attendance register (S.pdf layout) ----------
 export const MONTHLY_COUNT_DEFS = [
-  { code: 'P', label: 'Attendance (P)' },
-  { code: 'L', label: 'Late Arrival (L)' },
-  { code: 'A', label: 'Absence (A)' },
-  { code: 'FP', label: 'Full-Day Permission (FP)' },
-  { code: 'HA', label: 'Half-Day Absence (HA)' },
-  { code: 'HP', label: 'Half-Day Permission (HP)' },
-  { code: 'LV', label: 'Leave (LV)' },
-  { code: 'S', label: 'Sick (S)' },
-  { code: 'TA', label: 'Official Tasks Assignment (TA)' },
-  { code: 'TC', label: 'Training Courses (TC)' },
+  { code: 'P', label: 'Attendance (P)', labelAr: 'الحضور (P)' },
+  { code: 'L', label: 'Late Arrival (L)', labelAr: 'التأخير (L)' },
+  { code: 'A', label: 'Absence (A)', labelAr: 'الغياب (A)' },
+  { code: 'FP', label: 'Full-Day Permission (FP)', labelAr: 'إذن يوم كامل (FP)' },
+  { code: 'HA', label: 'Half-Day Absence (HA)', labelAr: 'غياب نصف يوم (HA)' },
+  { code: 'HP', label: 'Half-Day Permission (HP)', labelAr: 'إذن نصف يوم (HP)' },
+  { code: 'LV', label: 'Leave (LV)', labelAr: 'إجازة (LV)' },
+  { code: 'S', label: 'Sick (S)', labelAr: 'إجازة مرضية (S)' },
+  { code: 'TA', label: 'Official Tasks Assignment (TA)', labelAr: 'مأمورية عمل رسمية (TA)' },
+  { code: 'TC', label: 'Training Courses (TC)', labelAr: 'دورات تدريبية (TC)' },
 ];
 
 const FILL_PEACH = 'F8CBAD';
@@ -433,15 +435,16 @@ const FILL_BLUE = 'DDEBF7';
  * Builds the register grid from a monthlySheet result.
  * empInfo: Map employeeId -> { name, surname, location }.
  */
-export function monthlyTable(sheet, empInfo) {
+export function monthlyTable(sheet, empInfo, lang = 'ar') {
+  const ar = lang === 'ar';
   const columns = [
-    { label: 'No.', width: 5 },
-    { label: 'Location', width: 15 },
-    { label: 'Designation', width: 15 },
-    { label: 'Name', width: 17 },
-    { label: 'Surname', width: 17 },
+    { label: ar ? 'م' : 'No.', width: 5 },
+    { label: ar ? 'الموقع' : 'Location', width: 15 },
+    { label: ar ? 'المسمى الوظيفي' : 'Designation', width: 15 },
+    { label: ar ? 'الاسم' : 'Name', width: 17 },
+    { label: ar ? 'العائلة' : 'Surname', width: 17 },
     ...Array.from({ length: 31 }, (_, i) => ({ label: String(i + 1), width: 4.4 })),
-    ...MONTHLY_COUNT_DEFS.map((d) => ({ label: d.label, width: 4.4, rotateHeader: true })),
+    ...MONTHLY_COUNT_DEFS.map((d) => ({ label: ar && d.labelAr ? d.labelAr : d.label, width: 4.4, rotateHeader: true })),
   ];
   const rows = sheet.rows.map((r, idx) => {
     const info = empInfo.get(r.id) ?? {};
@@ -450,7 +453,7 @@ export function monthlyTable(sheet, empInfo) {
     return [
       { v: idx + 1, fill: FILL_BLUE, align: 'center' },
       { v: info.location ?? '', fill: FILL_PEACH },
-      { v: info.designation ?? r.designationEn ?? '', fill: FILL_PEACH },
+      { v: ar ? (info.designationAr ?? r.designationAr ?? info.designation ?? r.designationEn ?? '') : (info.designation ?? r.designationEn ?? ''), fill: FILL_PEACH },
       { v: info.name ?? r.name, fill: FILL_PEACH },
       { v: info.surname ?? '', fill: FILL_PEACH },
       ...Array.from({ length: 31 }, (_, i) => {

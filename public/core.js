@@ -222,6 +222,7 @@ export function downloadExport(path, params, o) {
   q.set('format', o.format);
   q.set('line1', o.line1); q.set('line2', o.line2); q.set('footer', o.footer);
   q.set('showDate', o.showDate ? '1' : '0'); q.set('pageNumbers', o.pageNumbers ? '1' : '0');
+  q.set('lang', o.headerLang ?? 'ar');
   const a = document.createElement('a');
   a.href = `/api/export/${path}?${q.toString()}`;
   a.download = '';
@@ -229,27 +230,28 @@ export function downloadExport(path, params, o) {
   a.click();
   a.remove();
 }
-export function exportDialog({ pathKey = 'generic', title2 = '', onExport }) {
+export function exportDialog({ pathKey = 'generic', title2 = '', onExport, serverHeaders = true }) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('att.exportDefaults') || '{}'); } catch { /* defaults only */ }
   const line2Init = saved.line2ByPath?.[pathKey] ?? title2;
   modal(t('export'), `<form id="exp-f" class="form-grid">
     ${field(t('exportFormat'), `<select name="format">${opts([{ v: 'xlsx', l: t('fmtExcel') }, { v: 'pdf', l: t('fmtPdf') }, { v: 'csv', l: t('fmtCsv') }], 'v', (r) => r.l, saved.format ?? 'xlsx')}</select>`)}
+    ${serverHeaders ? field(t('exportHeaderLang'), `<select name="headerLang">${opts([{ v: 'ar', l: t('langArabic') }, { v: 'en', l: t('langEnglish') }], 'v', (r) => r.l, saved.headerLang ?? 'ar')}</select>`) : ''}
     ${field(t('exportHeader1'), `<input name="line1" value="${esc(saved.line1 ?? S.settings.company_name ?? '')}">`)}
     ${field(t('exportHeader2'), `<input name="line2" value="${esc(line2Init)}">`)}
     ${field(t('exportFooter'), `<input name="footer" value="${esc(saved.footer ?? '')}">`)}
     <label class="check"><input type="checkbox" name="showDate" ${saved.showDate === false ? '' : 'checked'}> ${esc(t('exportShowDate'))}</label>
     <label class="check"><input type="checkbox" name="pageNumbers" ${saved.pageNumbers === false ? '' : 'checked'}> ${esc(t('exportPageNumbers'))}</label>
-    <div style="grid-column:1/-1" class="row"><button class="btn primary" type="submit">${esc(t('export'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button></div></form>`, {
+    <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('export'))}</button></div></form>`, {
     wide: true,
     onMount: (ov, close) => {
       $('#exp-f', ov).onsubmit = async (e) => {
         e.preventDefault();
         const v = formValues(e.target);
-        const o = { format: v.format || 'xlsx', line1: v.line1 ?? '', line2: v.line2 ?? '', footer: v.footer ?? '', showDate: !!v.showDate, pageNumbers: !!v.pageNumbers };
+        const o = { format: v.format || 'xlsx', headerLang: v.headerLang ?? 'ar', line1: v.line1 ?? '', line2: v.line2 ?? '', footer: v.footer ?? '', showDate: !!v.showDate, pageNumbers: !!v.pageNumbers };
         try {
           localStorage.setItem('att.exportDefaults', JSON.stringify({
-            format: o.format, line1: o.line1, footer: o.footer, showDate: o.showDate, pageNumbers: o.pageNumbers,
+            format: o.format, headerLang: o.headerLang, line1: o.line1, footer: o.footer, showDate: o.showDate, pageNumbers: o.pageNumbers,
             line2ByPath: { ...(saved.line2ByPath ?? {}), [pathKey]: o.line2 },
           }));
         } catch { /* storage unavailable */ }

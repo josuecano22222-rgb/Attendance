@@ -391,6 +391,7 @@ class TableTool {
     };
     exportDialog({
       pathKey: 'table',
+      serverHeaders: false,
       title2: t(base) !== base ? t(base) : base,
       onExport: async (o) => {
         if (o.format === 'csv') {
