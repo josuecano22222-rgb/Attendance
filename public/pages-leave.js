@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs, ic, confirmAction, crumbLink, cappedNotice } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empLabel, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, qs, ic, confirmAction, crumbLink, cappedNotice } from './core.js';
 import { ledgerTable } from './pages-people.js';
 
 // ---------- applications board ----------
@@ -6,7 +6,7 @@ export async function pageLeaveList(m, q) {
   const apps = await get('/leave-applications');
   const cols = ['Open', 'Approved', 'Rejected', 'Cancelled'];
   const card = (a) => `<div class="kcard" id="app-${a.id}">
-    <div class="row" style="justify-content:space-between"><span class="t">${esc(a.employee_name)}</span>${chip(a.status)}</div>
+    <div class="row" style="justify-content:space-between"><span class="t">${esc(empLabel(a))}</span>${chip(a.status)}</div>
     <div class="small"><span class="swatch" style="background:${esc(a.color)}"></span>${esc(pick(a.type_en, a.type_ar))} · <span class="num">${fmtDate(a.from_date)} → ${fmtDate(a.to_date)}</span></div>
     <div class="small muted">${num(a.total_days)} ${esc(t('days'))}${a.half_day ? ` · ${esc(t('halfDay'))} ${fmtDate(a.half_day_date)}` : ''} · #${a.id}</div>
     ${a.approver_name ? `<div class="small muted">${esc(t('approver'))}: ${esc(a.approver_name)}</div>` : ''}
@@ -27,7 +27,7 @@ export async function pageLeaveList(m, q) {
 
 async function decide(act, id, a) {
   if (act === 'cancel') {
-    if (!(await confirmAction(`${t('cancelLeave')}: ${a.employee_name} · ${pick(a.type_en, a.type_ar)} (${fmtDate(a.from_date)} → ${fmtDate(a.to_date)})? ${t('cannotUndo')}`))) return;
+    if (!(await confirmAction(`${t('cancelLeave')}: ${empLabel(a)} · ${pick(a.type_en, a.type_ar)} (${fmtDate(a.from_date)} → ${fmtDate(a.to_date)})? ${t('cannotUndo')}`))) return;
     try { const r = await post(`/leave-applications/${id}/cancel`, {}); toast(`${t('cancelLeave')} ✓ · ${t('attendance')}: ${r.attendanceChanged ?? 0}`); refresh(); } catch (e) { fail(e); }
     return;
   }
@@ -35,12 +35,12 @@ async function decide(act, id, a) {
   const assignedId = a.approver_id ?? empRow?.leave_approver_id ?? '';
   const people = S.meta.employees.filter((e) => e.id !== a.employee_id && (!assignedId || e.id === assignedId));
   const html = `<form id="dec" class="grid" style="gap:12px">
-    <div>${esc(a.employee_name)} · ${esc(pick(a.type_en, a.type_ar))} · ${fmtDate(a.from_date)} → ${fmtDate(a.to_date)} (${num(a.total_days)})</div>
-    ${field(t('approver'), `<select name="approverId" required>${opts(people, 'id', (r) => `${r.first_name} ${r.last_name}`, assignedId, t('noApprover'))}</select>`, true)}
+    <div>${esc(empLabel(a))} · ${esc(pick(a.type_en, a.type_ar))} · ${fmtDate(a.from_date)} → ${fmtDate(a.to_date)} (${num(a.total_days)})</div>
+    ${field(t('approver'), `<select name="approverId" required>${opts(people, 'id', (r) => empLabel(r), assignedId, t('noApprover'))}</select>`, true)}
     ${assignedId ? `<div class="small muted">${esc(t('assignedApproverOnly'))}</div>` : ''}
     ${field(act === 'reject' ? t('reasonToReject') : t('note'), `<textarea name="note" ${act === 'reject' ? 'required' : ''}></textarea>`, act === 'reject')}
     <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn ${act === 'reject' ? 'danger' : 'primary'}" type="submit">${esc(t(act))}</button></div></form>`;
-  modal(`${t(act)}: ${a.employee_name} — ${pick(a.type_en, a.type_ar)}`, html, {
+  modal(`${t(act)}: ${empLabel(a)} — ${pick(a.type_en, a.type_ar)}`, html, {
     onMount: (ov, close) => {
       $('#dec', ov).onsubmit = async (e) => {
         e.preventDefault();
@@ -63,7 +63,7 @@ export async function pageLeaveNew(m, q) {
   m.innerHTML = head(t('newApplication'), crumbLink(t('leave'), '#/leave'), `<a class="btn" href="#/leave">${esc(t('leaveApplications'))}</a>`) +
     `<div class="grid cols-2">
       <form class="card grid" id="lf" style="gap:12px" aria-label="${esc(t('newApplication'))}">
-        ${field(t('employee'), `<select name="employeeId" id="le" required>${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name} · ${r.employee_number}`, preset, t('employee'))}</select>`, true)}
+        ${field(t('employee'), `<select name="employeeId" id="le" required>${opts(S.meta.employees, 'id', (r) => empLabel(r), preset, t('employee'))}</select>`, true)}
         ${field(t('leaveTypeLbl'), `<select name="leaveTypeId" id="lt" required><option value="">${esc(t('selectLeaveType'))}</option></select>`, true)}
         <div id="alloc"><div class="muted">${esc(t('pickEmployee'))}</div></div>
         <div class="form-grid">
@@ -73,7 +73,7 @@ export async function pageLeaveNew(m, q) {
           <div id="hdwrap" hidden>${field(t('halfDayDate'), `<input type="date" name="halfDayDate" id="lhd">`)}</div>
         </div>
         ${field(t('reason'), `<textarea name="reason" maxlength="500"></textarea>`)}
-        ${field(t('approver'), `<select name="approverId" id="lap">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, '', t('noApprover'))}</select>`)}
+        ${field(t('approver'), `<select name="approverId" id="lap">${opts(S.meta.employees, 'id', (r) => empLabel(r), '', t('noApprover'))}</select>`)}
         <div id="aplock" class="small muted" hidden>${esc(t('assignedApproverOnly'))}</div>
         <div class="row" style="justify-content:flex-end;align-items:center"><span id="lwhy" class="small muted" role="status"></span><button class="btn primary" type="submit" id="lsub" disabled>${esc(t('submit'))}</button></div>
       </form>
@@ -89,7 +89,7 @@ export async function pageLeaveNew(m, q) {
     const empRow = S.meta.employees.find((x) => String(x.id) === String(id));
     const assignedApproverId = empRow?.leave_approver_id ?? '';
     const approverPool = assignedApproverId ? S.meta.employees.filter((x) => x.id === assignedApproverId) : S.meta.employees;
-    $('#lap').innerHTML = opts(approverPool, 'id', (r) => `${r.first_name} ${r.last_name}`, assignedApproverId || '', t('noApprover'));
+    $('#lap').innerHTML = opts(approverPool, 'id', (r) => empLabel(r), assignedApproverId || '', t('noApprover'));
     $('#aplock').hidden = !assignedApproverId;
     if (!id) { $('#alloc').innerHTML = `<div class="muted">${esc(t('pickEmployee'))}</div>`; return refresh2(); }
     const balances = await get(`/employees/${id}/leave-summary`);
@@ -155,7 +155,7 @@ export async function pageLedger(m, q) {
   const rows = await get('/leave-ledger?' + qs(f));
   m.innerHTML = head(t('ledger'), crumbLink(t('leave'), '#/leave'), `${exportLink('ledger', f)}`) +
     `<div class="filters">
-      ${field(t('filterEmployee'), `<select id="lfe">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, f.employeeId, t('allEmployees'))}</select>`)}
+      ${field(t('filterEmployee'), `<select id="lfe">${opts(S.meta.employees, 'id', (r) => empLabel(r), f.employeeId, t('allEmployees'))}</select>`)}
       ${field(t('leaveTypeLbl'), `<select id="lfl">${opts(S.meta.leaveTypes, 'id', (r) => pick(r.name_en, r.name_ar), f.leaveTypeId, t('allTypes'))}</select>`)}
       <button class="btn" id="lfb">${esc(t('filter'))}</button>
     </div>
@@ -205,10 +205,10 @@ export async function pageBulk(m) {
       res.innerHTML = `<h2>${esc(t('preview'))}</h2>
         <div class="row"><span class="chip st-ok">${esc(t('eligible'))}: ${p.rows.length}</span><span class="chip st-neutral">${esc(t('excluded'))}: ${p.skipped.length}</span></div>
         ${p.rows.length ? `<div class="table-wrap" style="max-height:320px;margin-top:10px"><table><thead><tr><th><input type="checkbox" id="ball" checked aria-label="${esc(t('selectAll'))}"></th><th>${esc(t('employeeId'))}</th><th>${esc(t('name'))}</th><th>${esc(t('days'))}</th>${v.mode === 'policy' ? `<th>${esc(t('joiningDate'))}</th>` : ''}</tr></thead><tbody>
-          ${p.rows.map((r) => `<tr><td><input type="checkbox" class="bsel" value="${r.id}" checked></td><td class="num">${esc(r.employee_number)}</td><td>${esc(r.name)}</td><td>${amountText(r)}</td>${v.mode === 'policy' ? `<td class="num">${fmtDate(r.start)}${r.prorated ? ' · ' + esc(t('prorated')) : ''}</td>` : ''}</tr>`).join('')}
+          ${p.rows.map((r) => `<tr><td><input type="checkbox" class="bsel" value="${r.id}" checked></td><td class="num">${esc(r.employee_number)}</td><td>${esc(empLabel(r))}</td><td>${amountText(r)}</td>${v.mode === 'policy' ? `<td class="num">${fmtDate(r.start)}${r.prorated ? ' · ' + esc(t('prorated')) : ''}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>
         <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn primary" id="bgo">${esc(t('run'))}</button></div>` : `<div class="muted" style="margin-top:10px">${esc(t('nothingFound'))}</div>`}
-        ${p.skipped.length ? `<details style="margin-top:12px"><summary>${esc(t('excluded'))} (${p.skipped.length})</summary><ul class="small">${p.skipped.map((s) => `<li>${esc(s.employee_number)} ${esc(s.name)} — ${esc(s.reason)}</li>`).join('')}</ul></details>` : ''}`;
+        ${p.skipped.length ? `<details style="margin-top:12px"><summary>${esc(t('excluded'))} (${p.skipped.length})</summary><ul class="small">${p.skipped.map((s) => `<li>${esc(empLabel(s))} — ${esc(s.reason)}</li>`).join('')}</ul></details>` : ''}`;
       $('#ball')?.addEventListener('change', (ev) => $$('.bsel').forEach((b) => { b.checked = ev.target.checked; }));
       $('#bgo')?.addEventListener('click', async () => {
         const ids = $$('.bsel').filter((b) => b.checked).map((b) => Number(b.value));
@@ -226,8 +226,8 @@ export async function pageBulk(m) {
   };
   const loadAssignments = async () => {
     const asg = await get('/leave-policy-assignments');
-    $('#asg').innerHTML = asg.length ? `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('employee'))}</th><th>${esc(t('policies'))}</th><th>${esc(t('period'))}</th><th>${esc(t('status'))}</th><th></th></tr></thead><tbody>${asg.map((a) => `<tr><td>${esc(a.employee_name)}</td><td>${esc(a.policy_name)}</td><td class="num">${fmtDate(a.from_date)} → ${fmtDate(a.to_date)}</td><td>${esc(statusText(a.status))}</td><td>${a.status === 'Submitted' ? `<button class="btn sm danger" data-cancel="${a.id}">${esc(t('cancel'))}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`;
-    $$('[data-cancel]', m).forEach((b) => { b.onclick = async () => { const a = asg.find((x) => String(x.id) === b.dataset.cancel); if (!(await confirmAction(`${t('cancel')}: ${a ? a.employee_name : ''} · ${a ? a.policy_name : ''}? ${t('cannotUndo')}`))) return; try { await post(`/leave-policy-assignments/${b.dataset.cancel}/cancel`, {}); toast(t('cancel') + ' ✓'); loadAssignments(); } catch (e) { fail(e); } }; });
+    $('#asg').innerHTML = asg.length ? `<div class="table-wrap" style="border:none"><table><thead><tr><th>${esc(t('employee'))}</th><th>${esc(t('policies'))}</th><th>${esc(t('period'))}</th><th>${esc(t('status'))}</th><th></th></tr></thead><tbody>${asg.map((a) => `<tr><td>${esc(empLabel(a))}</td><td>${esc(a.policy_name)}</td><td class="num">${fmtDate(a.from_date)} → ${fmtDate(a.to_date)}</td><td>${esc(statusText(a.status))}</td><td>${a.status === 'Submitted' ? `<button class="btn sm danger" data-cancel="${a.id}">${esc(t('cancel'))}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`;
+    $$('[data-cancel]', m).forEach((b) => { b.onclick = async () => { const a = asg.find((x) => String(x.id) === b.dataset.cancel); if (!(await confirmAction(`${t('cancel')}: ${a ? empLabel(a) : ''} · ${a ? a.policy_name : ''}? ${t('cannotUndo')}`))) return; try { await post(`/leave-policy-assignments/${b.dataset.cancel}/cancel`, {}); toast(t('cancel') + ' ✓'); loadAssignments(); } catch (e) { fail(e); } }; });
   };
   await loadAssignments();
 }
@@ -290,7 +290,7 @@ async function assignModal(policyId, policyName = '') {
   }
   const defYear = nameYear || lastYear || yr;
   const html = `<form id="af2" class="form-grid">
-    ${field(t('employee'), `<select name="employeeId" required>${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, '', '—')}</select>`, true)}
+    ${field(t('employee'), `<select name="employeeId" required>${opts(S.meta.employees, 'id', (r) => empLabel(r), '', '—')}</select>`, true)}
     ${field(t('from'), `<input type="date" name="fromDate" value="${defYear}-01-01" required>`, true)}
     ${field(t('to'), `<input type="date" name="toDate" value="${defYear}-12-31" required>`, true)}
     <label class="check" style="grid-column:1/-1"><input type="checkbox" id="afconfirm"> ${esc(t('confirmPeriod'))}</label>
@@ -317,7 +317,7 @@ export async function pageLeaveTypes(m) {
   const shortNames = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', '));
   const flags = (x) => {
     const s = scopeOf(x);
-    const empNames = s.employeeIds.map((id) => { const e = S.meta.employees.find((r) => r.id === id); return e ? `${e.first_name} ${e.last_name}`.trim() : ''; }).filter(Boolean);
+    const empNames = s.employeeIds.map((id) => { const e = S.meta.employees.find((r) => r.id === id); return e ? empLabel(e) : ''; }).filter(Boolean);
     const deptNames = s.departmentIds.map((id) => { const d = S.meta.departments.find((r) => r.id === id); return d ? deptName(d) : ''; }).filter(Boolean);
     return [
       s.employeeIds.length ? `${t('assignedEmployees')}: ${shortNames(empNames)}` : '',
@@ -338,8 +338,8 @@ export async function pageLeaveTypes(m) {
   const form = (x = {}) => {
     x = x ?? {}; // "create" passes null; default parameters only apply to undefined
     const curScope = scopeOf(x);
-    const empLabel = (e) => `${e.first_name} ${e.last_name} · ${e.employee_number}`;
-    empLabel.__label = t('assignedEmployees');
+    const empLabelFn = (e) => empLabel(e);
+    empLabelFn.__label = t('assignedEmployees');
     const deptLabel = (d) => deptName(d);
     deptLabel.__label = t('assignedDepartments');
     return `<form id="tf2" class="form-grid">
@@ -357,7 +357,7 @@ export async function pageLeaveTypes(m) {
       <legend>${esc(t('leaveTypeAudience'))}</legend>
       ${field(t('maritalEligibility'), `<select name="maritalEligibility">${opts([{ v: 'Any', l: t('eligAny') }, { v: 'Single', l: t('single') }, { v: 'Married', l: t('married') }], 'v', (r) => r.l, x.marital_eligibility ?? 'Any')}</select>`)}
       <div class="form-grid" style="margin-top:8px">
-        ${picker('employeeIds', S.meta.employees, empLabel, (e) => `${e.first_name} ${e.last_name} ${e.employee_number} ${e.full_name_ar ?? ''}`, new Set(curScope.employeeIds))}
+        ${picker('employeeIds', S.meta.employees, empLabelFn, (e) => `${e.first_name} ${e.last_name} ${e.employee_number} ${e.full_name_ar ?? ''}`, new Set(curScope.employeeIds))}
         ${picker('departmentIds', S.meta.departments, deptLabel, (d) => `${d.name_en} ${d.name_ar ?? ''}`, new Set(curScope.departmentIds))}
       </div>
       <div class="small muted" style="margin-top:8px">${esc(t('audienceHint'))}</div>

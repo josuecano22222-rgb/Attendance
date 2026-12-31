@@ -115,7 +115,7 @@ describe('column-visibility panel: fixed three-column row grid', () => {
     const page = pub('pages-people.js');
     const at = page.indexOf('emp-table');
     const thBlock = page.slice(at, at + 700);
-    const keys = ['employeeId', 'name', 'department', 'designation', 'status', 'maritalStatus', 'joiningDate', 'branch', 'contactInfo'];
+    const keys = ['employeeId', 'designation', 'name', 'department', 'status', 'maritalStatus', 'joiningDate', 'branch', 'contactInfo'];
     const idx = keys.map((k) => thBlock.indexOf(`t('${k}')`));
     assert.ok(idx.every((v) => v >= 0), 'all nine headers present');
     assert.ok(idx.every((v, i) => i === 0 || idx[i - 1] < v), 'columns in the specified order');

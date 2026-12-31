@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic, confirmAction, cappedNotice, sourceText, crumbLink } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empLabel, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic, confirmAction, cappedNotice, sourceText, crumbLink } from './core.js';
 import { catalogue, attInfo, attBadge, attOptions, attLegend } from './statuses.js';
 
 // Codes a person can set by hand. LV is written only by approved leave.
@@ -34,7 +34,7 @@ export async function pageAttendance(m, q) {
     </div>` +
     `<details class="card guide"><summary><strong>${esc(t('statusGuide'))}</strong> <span class="muted small">${esc(t('statusGuideHint'))}</span></summary>${attLegend()}</details>` +
     (rows.length ? `<div class="table-wrap" data-api="/attendance" data-tt-noexport><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('employeeId'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('status'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('flags'))}</th><th>${esc(t('source'))}</th><th></th></tr></thead><tbody>
-      ${rows.map((r) => `<tr data-id="${r.id}"><td class="num">${fmtDate(r.att_date)}</td><td class="num">${esc(r.employee_number)}</td><td><a href="#/employees/${r.employee_id}">${esc(r.employee_name)}</a></td><td>${attBadge(r.status, { compact: true })}</td><td>${r.leave_type_en ? `<span class="swatch" style="background:${esc(r.leave_color)}"></span>${esc(r.leave_type_en)}` : ''}</td><td>${r.late_entry ? `<span class="chip st-warn">${esc(t('lateEntry'))}</span> ` : ''}${r.early_exit ? `<span class="chip st-warn">${esc(t('earlyExit'))}</span>` : ''}</td><td class="small">${esc(sourceText(r.source))}</td><td class="actions">${r.leave_application_id ? `<a href="#/leave?id=${r.leave_application_id}">#${r.leave_application_id}</a>` : `<button class="btn sm" data-edit="${r.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-del="${r.id}">${esc(t('delete'))}</button>`}</td></tr>`).join('')}
+      ${rows.map((r) => `<tr data-id="${r.id}"><td class="num">${fmtDate(r.att_date)}</td><td class="num">${esc(r.employee_number)}</td><td><a href="#/employees/${r.employee_id}">${esc(empLabel(r))}</a></td><td>${attBadge(r.status, { compact: true })}</td><td>${r.leave_type_en ? `<span class="swatch" style="background:${esc(r.leave_color)}"></span>${esc(r.leave_type_en)}` : ''}</td><td>${r.late_entry ? `<span class="chip st-warn">${esc(t('lateEntry'))}</span> ` : ''}${r.early_exit ? `<span class="chip st-warn">${esc(t('earlyExit'))}</span>` : ''}</td><td class="small">${esc(sourceText(r.source))}</td><td class="actions">${r.leave_application_id ? `<a href="#/leave?id=${r.leave_application_id}">#${r.leave_application_id}</a>` : `<button class="btn sm" data-edit="${r.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-del="${r.id}">${esc(t('delete'))}</button>`}</td></tr>`).join('')}
     </tbody></table></div>` : filtered
       ? empty(t('noMatchingRecords'), t('filteredEmptyHint'), `<div class="cta"><a class="btn" href="#/attendance">${esc(t('resetFilters'))}</a></div>`)
       : empty(t('noData'), '', `<button class="btn primary" id="mark2">${esc(t('markAttendance'))}</button>`));
@@ -80,7 +80,7 @@ function markModal(mOpts = {}) {
       <select id="mkd" aria-label="${esc(t('department'))}" style="max-width:220px">${opts(S.meta.departments, 'id', deptName, '', t('allDepartments'))}</select>
       <button class="btn" type="button" id="mkdept">${esc(t('selectFiltered'))}</button>
       <span class="sel-counter" id="mkcount">0</span></div>
-    <div class="table-wrap" style="max-height:300px"><table><tbody id="mklist">${emps.map((x) => `<tr data-name="${esc(norm(`${x.first_name} ${x.last_name} ${x.employee_number} ${x.full_name_ar ?? ''}`))}" data-dept="${x.department_id ?? ''}"><td style="width:36px"><input type="checkbox" value="${x.id}" ${preselect.includes(x.id) ? 'checked' : ''} aria-label="${esc(`${x.first_name} ${x.last_name}`)}"></td><td>${esc(`${x.first_name} ${x.last_name}`)}</td><td class="num">${esc(x.employee_number)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="table-wrap" style="max-height:300px"><table><tbody id="mklist">${emps.map((x) => `<tr data-name="${esc(norm(`${x.first_name} ${x.last_name} ${x.employee_number} ${x.full_name_ar ?? ''}`))}" data-dept="${x.department_id ?? ''}"><td style="width:36px"><input type="checkbox" value="${x.id}" ${preselect.includes(x.id) ? 'checked' : ''} aria-label="${esc(empLabel(x))}"></td><td>${esc(empLabel(x))}</td><td class="num">${esc(x.employee_number)}</td></tr>`).join('')}</tbody></table></div>
     <div class="small muted">${esc(t('shiftHint'))}</div>
     <div id="mkplan" hidden></div>
     <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('markAttendance'))}</button></div>
@@ -125,7 +125,8 @@ function markModal(mOpts = {}) {
           if (to > from) {
             const plan = await post('/attendance/range-preview', payload);
             const panel = $('#mkplan', ov);
-            const skipList = plan.skipped.slice(0, 100).map((x) => `<li>${esc(x.name ?? x.employeeId)} — ${esc(skipReasonText(x.reason))} (${fmtDate(x.date)})</li>`).join('');
+            const who2 = (x) => empLabel(S.meta.employees.find((e) => e.id === x.employeeId) ?? x);
+            const skipList = plan.skipped.slice(0, 100).map((x) => `<li>${esc(who2(x))} — ${esc(skipReasonText(x.reason))} (${fmtDate(x.date)})</li>`).join('');
             panel.innerHTML = `<div class="notice">
               <strong>${esc(t('rangePlanned'))}: ${plan.planned.length}</strong> · <strong>${esc(t('rangeSkipped'))}: ${plan.skipped.length}</strong>
               <div style="margin:6px 0">${esc(t('rangeAllOrNothing'))}</div>
@@ -147,7 +148,8 @@ function markModal(mOpts = {}) {
           }
           const r = await post('/attendance/bulk', { date: from, employeeIds: ids, status: payload.status, lateEntry: payload.lateEntry, earlyExit: payload.earlyExit });
           toast(`${t('marked')}: ${r.created.length}`);
-          if (r.skipped.length) toast(r.skipped.map((x) => `${x.name ?? x.employeeId}: ${skipReasonText(x.reason)}`).join(' · '), 'err');
+          const who3 = (x) => empLabel(S.meta.employees.find((e) => e.id === x.employeeId) ?? x);
+          if (r.skipped.length) toast(r.skipped.map((x) => `${who3(x)}: ${skipReasonText(x.reason)}`).join(' · '), 'err');
           close();
           refresh();
         } catch (err) { fail(err); }
@@ -168,7 +170,7 @@ export async function pageTool(m, q) {
     <section class="card" style="margin-bottom:14px" aria-labelledby="sec-${g.key}">
       <div class="row" style="justify-content:space-between"><h2 id="sec-${g.key}">${esc(g.title)} <span class="chip ${g.cls}">${g.rows.length}</span></h2>
       <div class="row"><button class="btn sm icon-only" data-all="${g.key}" aria-label="${esc(t('selectAll'))}" data-tip="${esc(t('selectAll'))}">${ic('check')}</button></div></div>
-      ${g.rows.length ? `<div class="table-wrap" style="max-height:260px;border:none"><table><tbody>${g.rows.map((r, i) => `<tr><td style="width:36px"><input type="checkbox" data-sec="${g.key}" data-idx="${i}" value="${r.id}" aria-label="${esc(r.name)}"></td><td>${esc(r.name)}</td><td class="num">${esc(r.employee_number)}</td><td class="muted small">${esc(r.department)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small">${esc(t('nothingFound'))}</div>`}
+      ${g.rows.length ? `<div class="table-wrap" style="max-height:260px;border:none"><table><tbody>${g.rows.map((r, i) => `<tr><td style="width:36px"><input type="checkbox" data-sec="${g.key}" data-idx="${i}" value="${r.id}" aria-label="${esc(empLabel(r))}"></td><td>${esc(empLabel(r))}</td><td class="num">${esc(r.employee_number)}</td><td class="muted small">${esc(r.department)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small">${esc(t('nothingFound'))}</div>`}
     </section>`;
   m.innerHTML = head(t('attendanceTool'), crumbLink(t('attendance'), '#/attendance'), exportLink('attendance', { from: data.date, to: data.date })) +
     `<div class="filters">
@@ -186,10 +188,10 @@ export async function pageTool(m, q) {
       <span class="muted small" id="tmsg"></span>
     </div>
     <details class="card" style="margin-top:14px"><summary><strong>${esc(t('sectionMarked'))}</strong> <span class="chip st-neutral">${data.marked.length}</span></summary>
-      ${data.marked.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.marked.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${esc(r.employee_number)}</td><td>${attBadge(r.status, { compact: true })}</td><td><a class="btn sm icon-only" href="#/attendance?from=${data.date}&to=${data.date}" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
+      ${data.marked.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.marked.map((r) => `<tr><td>${esc(empLabel(r))}</td><td class="num">${esc(r.employee_number)}</td><td>${attBadge(r.status, { compact: true })}</td><td><a class="btn sm icon-only" href="#/attendance?from=${data.date}&to=${data.date}" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</a></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
     </details>
     <details class="card" style="margin-top:14px"><summary><strong>${esc(t('sectionSkipped'))}</strong> <span class="chip st-neutral">${data.skipped.length}</span></summary>
-      ${data.skipped.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.skipped.map((r) => `<tr><td>${esc(r.name)}</td><td class="muted small">${esc(t('skippedWhy'))}: ${esc(skipReasonText(r.reason))}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
+      ${data.skipped.length ? `<div class="table-wrap" style="border:none;margin-top:10px"><table><tbody>${data.skipped.map((r) => `<tr><td>${esc(empLabel(r))}</td><td class="muted small">${esc(t('skippedWhy'))}: ${esc(skipReasonText(r.reason))}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted small" style="margin-top:8px">${esc(t('nothingFound'))}</div>`}
     </details>`;
 
   const selectedGroups = () => [...new Set($$('input[data-sec]:checked', m).map((b) => b.dataset.sec))];
@@ -256,9 +258,9 @@ export async function pageMonthly(m, q) {
       ${catalogue().map((x) => `<span title="${esc(x.hint)}"><i style="background:${esc(x.color)}"></i><b>${esc(x.code)}</b> ${esc(x.en)} · <span lang="ar">${esc(x.ar)}</span></span>`).join('')}
       <span><i style="background:var(--surface-2)"></i>WO</span><span>- ${esc(t('unmarkedLegend'))}</span>
     </div>
-    ${sheet.rows.length ? `<div class="table-wrap sheet"><table><thead><tr><th class="sticky-col">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
-      ${sheet.rows.map((r) => `<tr><td class="sticky-col" style="white-space:nowrap"><a href="#/employees/${r.id}">${esc(r.name)}</a> <span class="muted small">${esc(r.employee_number)}</span></td>${r.cells.map((c) => `<td class="c${cellStyle(c.code)}" title="${esc(c.date)}">${c.attendanceId ? `<a href="#/attendance?from=${c.date}&to=${c.date}" style="color:inherit">${esc(c.code)}</a>` : esc(c.code)}</td>`).join('')}</tr>`).join('')}
-      <tr><td class="sticky-col"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr>
+    ${sheet.rows.length ? `<div class="table-wrap sheet"><table><thead><tr><th class="sticky-col-cargo">${esc(t('designation'))}</th><th class="sticky-col-name">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
+      ${sheet.rows.map((r) => `<tr><td class="sticky-col-cargo">${esc(pick(r.designationEn ?? '', r.designationAr))}</td><td class="sticky-col-name" style="white-space:nowrap"><a href="#/employees/${r.id}">${esc(r.name)}</a> <span class="muted small">${esc(r.employee_number)}</span></td>${r.cells.map((c) => `<td class="c${cellStyle(c.code)}" title="${esc(c.date)}">${c.attendanceId ? `<a href="#/attendance?from=${c.date}&to=${c.date}" style="color:inherit">${esc(c.code)}</a>` : esc(c.code)}</td>`).join('')}</tr>`).join('')}
+      <tr><td class="sticky-col-cargo"></td><td class="sticky-col-name"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr>
     </tbody></table></div>` : empty(t('noEmployees'))}`;
   $('#mf').onclick = () => { location.hash = '#/reports/monthly?' + qs({ month: $('#mm').value, departmentId: $('#md').value }); };
 }
@@ -278,9 +280,9 @@ export async function pageDailyAttendance(m, q) {
     <div class="grid cards" style="margin-bottom:14px">${kpi(t('activeEmployees'), d.summary.active)}${kpi(t('recordedCount'), d.summary.recorded)}${kpi(t('presentToday'), d.summary.present)}${kpi(t('missingRecords'), d.summary.missing, d.summary.missing ? 'st-absent' : '')}</div>
     ${d.weeklyOff ? `<div class="notice" style="margin-bottom:12px">${esc(t('weeklyOffNote'))}</div>` : ''}
     <div class="table-wrap"><table><thead><tr><th>${esc(t('employeeId'))}</th><th>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th class="num">${esc(t('presentThisMonth'))}</th><th>${esc(t('actions'))}</th></tr></thead><tbody>
-    ${d.rows.map((r) => `<tr><td class="num"><a href="#/employees/${r.employeeId}">${esc(r.employeeNumber)}</a></td><td><a href="#/employees/${r.employeeId}">${esc(r.name)}</a></td><td>${esc(pick(r.departmentEn, r.departmentAr))}</td><td>${stateChip(r)}${r.state === 'recorded' || r.status === 'Active' ? '' : ` <span class="muted small">${esc(statusText(r.status))}</span>`}</td><td class="num">${num(r.presentThisMonth)}</td><td class="actions">${r.leaveApplicationId || r.state === 'off' || r.state === 'before' ? '' : r.attendanceId ? `<button class="btn sm icon-only" data-daily-edit="${r.attendanceId}" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</button>` : r.state === 'missing' ? `<button class="btn sm icon-only" data-daily-mark="${r.employeeId}" aria-label="${esc(t('markAttendance'))}" data-tip="${esc(t('markAttendance'))}" data-tip-pos="top">${ic('pencil')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6">${esc(t('noData'))}</td></tr>`}
+    ${d.rows.map((r) => `<tr><td class="num"><a href="#/employees/${r.employeeId}">${esc(r.employeeNumber)}</a></td><td><a href="#/employees/${r.employeeId}">${esc(empLabel(r))}</a></td><td>${esc(pick(r.departmentEn, r.departmentAr))}</td><td>${stateChip(r)}${r.state === 'recorded' || r.status === 'Active' ? '' : ` <span class="muted small">${esc(statusText(r.status))}</span>`}</td><td class="num">${num(r.presentThisMonth)}</td><td class="actions">${r.leaveApplicationId || r.state === 'off' || r.state === 'before' ? '' : r.attendanceId ? `<button class="btn sm icon-only" data-daily-edit="${r.attendanceId}" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</button>` : r.state === 'missing' ? `<button class="btn sm icon-only" data-daily-mark="${r.employeeId}" aria-label="${esc(t('markAttendance'))}" data-tip="${esc(t('markAttendance'))}" data-tip-pos="top">${ic('pencil')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6">${esc(t('noData'))}</td></tr>`}
     </tbody></table></div>
-    <section class="card" style="margin-top:14px"><h2>${esc(t('noLeaveThisYear'))}</h2>${d.noLeaveThisYear.length ? `<div class="row">${d.noLeaveThisYear.map((r) => `<a class="chip st-warn" href="#/employees/${r.employeeId}">${esc(r.name)}</a>`).join('')}</div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+    <section class="card" style="margin-top:14px"><h2>${esc(t('noLeaveThisYear'))}</h2>${d.noLeaveThisYear.length ? `<div class="row">${d.noLeaveThisYear.map((r) => `<a class="chip st-warn" href="#/employees/${r.employeeId}">${esc(empLabel(r))}</a>`).join('')}</div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
   $('#daily-f').onsubmit = (e) => { e.preventDefault(); location.hash = '#/attendance/daily?' + qs({ date: formValues(e.target).date }); };
   $$('[data-daily-edit]', m).forEach((b) => { b.onclick = () => { const r = d.rows.find((x) => String(x.attendanceId) === b.dataset.dailyEdit); if (r) editAttendanceModal(r.attendanceId, { employee_name: r.name, att_date: date, status: r.code, late_entry: r.lateEntry, early_exit: r.earlyExit, notes: r.note }); }; });
   $$('[data-daily-mark]', m).forEach((b) => { b.onclick = () => markModal({ date, preselect: [Number(b.dataset.dailyMark)] }); });

@@ -16,6 +16,7 @@ export function monthlySheet(db, clock, f) {
     if (f[key]) { where.push(`e.${col} = ?`); args.push(Number(f[key])); }
   }
   const emps = db.prepare(`SELECT e.* FROM employees e WHERE ${where.join(' AND ')} ORDER BY e.employee_number`).all(...args);
+  const desigById = new Map(db.prepare('SELECT id, name_en, name_ar FROM designations').all().map((d) => [d.id, d]));
   const recs = db.prepare('SELECT * FROM attendance WHERE att_date BETWEEN ? AND ?').all(from, to);
   const byKey = new Map(recs.map((r) => [`${r.employee_id}|${r.att_date}`, r]));
   const days = dateRange(from, to);
@@ -43,7 +44,7 @@ export function monthlySheet(db, clock, f) {
       else if (code && code !== '' && code in totals) totals[code]++;
       return { date: d, code, attendanceId, leaveId };
     });
-    return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), cells };
+    return { id: e.id, employee_number: e.employee_number, name: `${e.first_name} ${e.last_name}`.trim(), designationEn: desigById.get(e.designation_id)?.name_en ?? '', designationAr: desigById.get(e.designation_id)?.name_ar ?? '', cells };
   });
   return { month: f.month, from, to, days: days.map((d) => ({ date: d, weekday: weekday(d) })), rows, totals };
 }

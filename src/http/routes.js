@@ -197,7 +197,7 @@ export function buildRoutes({ db, clock }) {
     const opts = exportOptions(c.query);
     const today = clock.today();
     if (format === 'csv') {
-      const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Name', value: (r) => r.name }];
+      const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Designation', value: (r) => r.designationEn ?? '' }, { label: 'Name', value: (r) => r.name }];
       sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
       return {
         csv: true, filename: `monthly-${sheet.month}.csv`,
@@ -205,10 +205,12 @@ export function buildRoutes({ db, clock }) {
       };
     }
     const branchNames = new Map(db.prepare('SELECT id, name_en FROM branches').all().map((b) => [b.id, b.name_en]));
-    const empInfo = new Map(db.prepare('SELECT id, first_name, middle_name, last_name, family_name, branch_id FROM employees').all().map((e) => [e.id, {
+    const desigNames = new Map(db.prepare('SELECT id, name_en FROM designations').all().map((d) => [d.id, d.name_en]));
+    const empInfo = new Map(db.prepare('SELECT id, first_name, middle_name, last_name, family_name, branch_id, designation_id FROM employees').all().map((e) => [e.id, {
       name: `${e.first_name} ${e.middle_name}`.trim(),
       surname: `${e.last_name} ${e.family_name}`.trim(),
       location: e.branch_id ? (branchNames.get(e.branch_id) ?? '') : '',
+      designation: e.designation_id ? (desigNames.get(e.designation_id) ?? '') : '',
     }]));
     const built = await buildExport(format, {
       ...monthlyTable(sheet, empInfo), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
@@ -220,24 +222,25 @@ export function buildRoutes({ db, clock }) {
     const f = c.query;
     const cols = {
       employees: [
-        { label: 'Employee ID', value: 'employee_number' }, { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
-        { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' }, { label: 'Designation', value: 'designation_en' },
+        { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' },
+        { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
+        { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' },
         { label: 'Status', value: 'status' }, { label: 'Marital status', value: 'marital_status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
       ],
       attendance: [
-        { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
         { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' },
         { label: 'Status name', value: (r) => STATUSES.find((s) => s.code === r.status)?.en ?? r.status },
         { label: 'Leave type', value: 'leave_type_en' }, { label: 'Late', value: (r) => (r.late_entry ? 'Yes' : '') }, { label: 'Early exit', value: (r) => (r.early_exit ? 'Yes' : '') }, { label: 'Source', value: 'source' },
       ],
       'leave-applications': [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
         { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
         { label: 'Half day', value: (r) => (r.half_day ? r.half_day_date : '') }, { label: 'Days', value: 'total_days' },
         { label: 'Status', value: 'status' }, { label: 'Approver', value: 'approver_name' }, { label: 'Reason', value: 'reason' },
       ],
       ledger: [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
+        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Designation', value: 'designation_en' }, { label: 'Employee', value: 'employee_name' },
         { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
         { label: 'Leaves', value: 'leaves' }, { label: 'Transaction', value: 'transaction_type' }, { label: 'Running balance', value: 'running_balance' },
       ],

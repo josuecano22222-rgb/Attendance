@@ -1,5 +1,5 @@
 import { catalogue, attInfo } from './statuses.js';
-import { S, $, $$, t, esc, num, fmtDate, pick, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay, confirmAction, cappedNotice, crumbLink, sourceText, txText, activityText, fmtDateTime } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empName, empLabel, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay, confirmAction, cappedNotice, crumbLink, sourceText, txText, activityText, fmtDateTime } from './core.js';
 
 // ---------- dashboard ----------
 export async function pageDashboard(m) {
@@ -75,7 +75,7 @@ export async function pageEmployees(m, q) {
   const advKeys = ['designationId', 'branchId', 'maritalStatus', 'reportsToId', 'joiningFrom', 'joiningTo'];
   const advActive = advKeys.some((k) => f[k]);
   const anyActive = Boolean(f.q || f.status !== 'all' || f.departmentId || advActive);
-  const empOpt = (r) => `${r.first_name} ${r.last_name}`.trim();
+  const empOpt = (r) => empLabel(r);
   const optName = (rows, id) => { const r = rows.find((x) => String(x.id) === String(id)); return r ? pick(r.name_en, r.name_ar) : ''; };
   const chipFor = (key, label, text) => `<span class="fchip">${esc(label)}: <strong>${esc(text)}</strong><button type="button" data-clear="${key}" aria-label="${esc(t('resetFilters'))}: ${esc(label)}">${ic('x', 'sm')}</button></span>`;
   const chips = [
@@ -109,9 +109,9 @@ export async function pageEmployees(m, q) {
   </div>`;
   const rows = data.rows.map((e) => `<tr data-id="${e.id}">
       <td class="num" data-label="${esc(t('employeeId'))}"><a href="#/employees/${e.id}">${esc(e.employee_number)}</a></td>
+      <td data-label="${esc(t('designation'))}">${esc(pick(e.designation_en ?? '', e.designation_ar))}</td>
       <td class="emp-main" data-label="${esc(t('name'))}"><span class="emp-id">${avatarOf(e)}<span class="emp-id-text"><a class="emp-name" href="#/employees/${e.id}">${esc(empName(e))}</a>${e.email ? `<span class="emp-mail">${esc(e.email)}</span>` : ''}</span></span></td>
       <td data-label="${esc(t('department'))}">${esc(pick(e.department_en ?? '', e.department_ar))}</td>
-      <td data-label="${esc(t('designation'))}">${esc(pick(e.designation_en ?? '', e.designation_ar))}</td>
       <td data-label="${esc(t('status'))}">${chip(e.status)}</td>
       <td data-label="${esc(t('maritalStatus'))}">${e.marital_status ? esc(t(e.marital_status === 'Married' ? 'married' : 'single')) : '<span class="muted">—</span>'}</td>
       <td class="num" data-label="${esc(t('joiningDate'))}">${fmtDate(e.joining_date)}</td>
@@ -122,7 +122,7 @@ export async function pageEmployees(m, q) {
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
     `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
-    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('designation'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('branch'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th>${esc(t('designation'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('branch'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : all.total ? empty(t('noMatchingEmployees'), t('filteredEmptyHint'), `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
       : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`));
   const go = (patch = {}) => {
@@ -202,7 +202,7 @@ function createDepartmentInline(name, done) {
     ${field(t('nameEn'), `<input name="nameEn" required value="${esc(name)}">`, true)}
     ${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}
     ${field(t('parentDepartment'), `<select name="parentId">${opts(parents, 'id', deptName, '', '—')}</select>`)}
-    ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name} (${r.employee_number})`, '', '—')}</select>`)}
+    ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => empLabel(r), '', '—')}</select>`)}
     <label class="check"><input type="checkbox" name="isGroup"> ${esc(t('isGroup'))}</label>
     <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('create'))}</button></div></form>`;
   modal(`${t('create')}: ${t('departments')}`, html, {
@@ -226,7 +226,7 @@ export function employeeForm(emp = null) {
   const e = emp ?? {};
   const m = S.meta;
   const others = m.employees.filter((x) => x.id !== e.id);
-  const who = (r) => `${r.first_name} ${r.last_name}`;
+  const who = (r) => empLabel(r);
   const html = `<form id="emp-form">
     <fieldset class="fset"><legend>${esc(t('personalInfo'))}</legend><div class="form-grid">
       ${field(t('title'), `<input name="title" value="${esc(e.title ?? '')}">`)}
@@ -294,7 +294,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
   const tabs = ['overview', 'attendance', 'leave', 'ledger', 'activity'];
   const labels = { overview: t('overview'), attendance: t('attendanceTab'), leave: t('leaveBalances'), ledger: t('ledger'), activity: t('activityTab') };
   const current = tabs.includes(tab) ? tab : 'overview';
-  const person = (pid) => { const r = S.meta.employees.find((x) => x.id === pid); return r ? `${r.first_name} ${r.last_name}`.trim() : ''; };
+  const person = (pid) => { const r = S.meta.employees.find((x) => x.id === pid); return r ? empLabel(r) : ''; };
   const kv = (k, v) => `<div><div class="muted small">${esc(k)}</div><div>${v || '—'}</div></div>`;
   const attSum = p.attendanceSummary ?? { present: 0, workingDays: 0, missingDays: 0, byCode: {}, from: '', to: '' };
   const otherCodes = catalogue().filter((x) => attSum.byCode[x.code] && x.code !== 'LV' && x.code !== 'HP').map((x) => `${x.code} ${attSum.byCode[x.code]}`).join(' · ');
@@ -329,12 +329,12 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     ledger: ledgerTable(p.ledger),
     activity: p.activity.length ? `<div class="table-wrap"><table><tbody>${p.activity.map((a) => `<tr><td class="num">${esc(fmtDateTime(a.at))}</td><td>${activityText(a.action, a.detail)}</td></tr>`).join('')}</tbody></table></div>` : empty(t('noActivity')),
   };
-  const subLine = [desig ? pick(desig.name_en, desig.name_ar) : '', dept ? deptName(dept) : ''].filter(Boolean).join(' · ');
+  const subLine = dept ? deptName(dept) : '';
   m.innerHTML = `<div class="crumbs">${crumbLink(t('employees'), '#/employees')} · ${esc(e.employee_number)}</div>
     <div class="card prof-head">
       ${avatarOf(e, 'av-64')}
       <div class="prof-id">
-        <h1 style="margin:0">${esc(empName(e))}${e.title ? ` <span class="muted prof-title">${esc(e.title)}</span>` : ''}</h1>
+        <h1 style="margin:0">${esc(empLabel(e))}${e.title ? ` <span class="muted prof-title">${esc(e.title)}</span>` : ''}</h1>
         <div class="muted small">${esc(subLine)}${subLine ? ' · ' : ''}${esc(t('joiningDate'))} ${fmtDate(e.joining_date)}</div>
         <div class="row prof-chips">${chip(e.status)}${e.marital_status ? `<span class="chip st-neutral">${esc(t(e.marital_status === 'Married' ? 'married' : 'single'))}</span>` : ''}${branch ? `<span class="chip st-neutral">${esc(pick(branch.name_en, branch.name_ar))}</span>` : ''}</div>
       </div>
@@ -360,7 +360,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
 export function ledgerTable(rows) {
   if (!rows.length) return empty(t('noData'));
   return `<div class="table-wrap" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${esc(r.employee_name ?? '')}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
+  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${esc(empLabel(r))}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -373,7 +373,7 @@ export async function pageDepartments(m) {
       ${field(t('nameEn'), `<input name="nameEn" required>`, true)}
       ${field(t('nameAr'), `<input name="nameAr" dir="rtl">`)}
       ${field(t('parentDepartment'), `<select name="parentId">${opts(deps.filter((d) => d.is_group), 'id', deptName, '', '—')}</select>`)}
-      ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, '', '—')}</select>`)}
+      ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => empLabel(r), '', '—')}</select>`)}
       <label class="check"><input type="checkbox" name="isGroup"> ${esc(t('isGroup'))}</label>
       <div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('create'))}</button></div></form></div>`;
   $('#df').onsubmit = async (e) => {
@@ -391,7 +391,7 @@ export async function pageDepartments(m) {
       ${field(t('nameEn'), `<input name="nameEn" required value="${esc(d.name_en)}">`, true)}
       ${field(t('nameAr'), `<input name="nameAr" dir="rtl" value="${esc(d.name_ar)}">`)}
       ${field(t('parentDepartment'), `<select name="parentId">${opts(deps.filter((x) => x.is_group && x.id !== d.id), 'id', deptName, d.parent_id ?? '', '—')}</select>`)}
-      ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => `${r.first_name} ${r.last_name}`, d.head_employee_id ?? '', '—')}</select>`)}
+      ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => empLabel(r), d.head_employee_id ?? '', '—')}</select>`)}
       <label class="check"><input type="checkbox" name="isGroup" ${d.is_group ? 'checked' : ''}> ${esc(t('isGroup'))}</label>
       <div style="grid-column:1/-1" class="row"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`;
     modal(`${t('edit')}: ${d.name_en}`, html, { onMount: (ov, close) => {

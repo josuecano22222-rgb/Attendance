@@ -189,7 +189,7 @@ export function attendanceTool(db, clock, f) {
   const groups = { noAttendance: [], marked: [], skipped: [] };
   for (const e of emps) {
     const name = `${e.first_name} ${e.last_name}`.trim();
-    const base = { id: e.id, employee_number: e.employee_number, name, department: e.department_en ?? '' };
+    const base = { id: e.id, employee_number: e.employee_number, name, department: e.department_en ?? '', designation_id: e.designation_id ?? null };
     if (!ACTIVE_EMPLOYEE.includes(e.status) && status === 'all') { groups.skipped.push({ ...base, reason: `Status is ${e.status}` }); continue; }
     if (date < e.joining_date || (e.relieving_date && date > e.relieving_date)) { groups.skipped.push({ ...base, reason: 'Outside employment dates' }); continue; }
     const att = db.prepare('SELECT * FROM attendance WHERE employee_id = ? AND att_date = ?').get(e.id, date);
@@ -222,10 +222,12 @@ export function listAttendance(db, f = {}) {
   if (f.source) { where.push('a.source = ?'); args.push(f.source); }
   return db.prepare(
     `SELECT a.*, e.employee_number, e.first_name || ' ' || e.last_name AS employee_name, d.name_en AS department_en,
+            dg.name_en AS designation_en, dg.name_ar AS designation_ar,
             t.name_en AS leave_type_en, t.color AS leave_color
      FROM attendance a
      JOIN employees e ON e.id = a.employee_id
      LEFT JOIN departments d ON d.id = e.department_id
+     LEFT JOIN designations dg ON dg.id = e.designation_id
      LEFT JOIN leave_types t ON t.id = a.leave_type_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY a.att_date DESC, e.employee_number LIMIT 5000`,
@@ -289,8 +291,10 @@ export function dailyStatus(db, clock, date) {
   const placeholders = ACTIVE_EMPLOYEE.map(() => '?').join(',');
   const emps = db.prepare(
     `SELECT e.id, e.employee_number, e.first_name, e.last_name, e.status,
-            d.name_en AS department_en, d.name_ar AS department_ar
+            d.name_en AS department_en, d.name_ar AS department_ar,
+            dg.name_en AS designation_en, dg.name_ar AS designation_ar
      FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+     LEFT JOIN designations dg ON dg.id = e.designation_id
      WHERE e.joining_date <= ? AND (e.relieving_date IS NULL OR e.relieving_date >= ?)
        AND e.status IN (${placeholders})
      ORDER BY e.employee_number`,
@@ -321,6 +325,8 @@ export function dailyStatus(db, clock, date) {
       name: `${e.first_name} ${e.last_name}`.trim(),
       departmentEn: e.department_en ?? '',
       departmentAr: e.department_ar ?? '',
+      designationEn: e.designation_en ?? '',
+      designationAr: e.designation_ar ?? '',
       status: e.status,
       code,
       attendanceId: rec ? rec.id : null,
@@ -347,7 +353,7 @@ export function dailyStatus(db, clock, date) {
       before: rows.filter((r) => r.state === 'before').length,
       missing: rows.filter((r) => r.state === 'missing').length,
     },
-    noLeaveThisYear: rows.filter((r) => !r.hasLeaveThisYear).map((r) => ({ employeeId: r.employeeId, name: r.name })),
+    noLeaveThisYear: rows.filter((r) => !r.hasLeaveThisYear).map((r) => ({ employeeId: r.employeeId, name: r.name, designationEn: r.designationEn, designationAr: r.designationAr })),
   };
 }
 

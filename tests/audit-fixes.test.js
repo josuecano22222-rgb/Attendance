@@ -8,7 +8,8 @@ import { setup } from './helpers.js';
 import { peopleService } from '../src/services/people.js';
 import * as leave from '../src/services/leave.js';
 import * as att from '../src/services/attendance.js';
-import { buildCsv, buildPdf, shapeArabic } from '../src/services/export.js';
+import { buildCsv, buildPdf, shapeArabic, monthlyTable } from '../src/services/export.js';
+import { monthlySheet } from '../src/services/reports.js';
 import { setSetting } from '../src/services/common.js';
 import { createBackupBuffer, restoreBackup } from '../src/services/backup.js';
 import { createServer } from '../src/server.js';
@@ -302,5 +303,29 @@ describe('audit UI invariants (static checks for the browser-observed defects)',
   test('D38/D16: tooltip stays hidden after click; modal traps focus', () => {
     assert.ok(pub('icons.js').includes('tipSuppressUntil'), 'post-click tooltip suppression');
     assert.ok(pub('core.js').includes('focusables'), 'modal focus trap present');
+  });
+});
+
+describe('cargo first, then the name (designation before the person, everywhere)', () => {
+  test('monthly sheet rows carry the designation; the register table puts Designation before Name', () => {
+    const { db, clock, emp } = setup();
+    const desig = db.prepare("INSERT INTO designations (name_en, name_ar) VALUES ('Engineer', 'مهندس')").run();
+    const e = emp({ designationId: Number(desig.lastInsertRowid) });
+    const sheet = monthlySheet(db, clock, { month: '2027-03' });
+    const row = sheet.rows.find((r) => r.id === e.id);
+    assert.equal(row.designationEn, 'Engineer');
+    assert.equal(row.designationAr, 'مهندس');
+    const empInfo = new Map([[e.id, { name: 'Eve', surname: 'Stone', location: 'HQ', designation: 'Engineer' }]]);
+    const table = monthlyTable({ rows: [row] }, empInfo);
+    assert.equal(table.columns[2].label, 'Designation');
+    assert.ok(table.columns.findIndex((c) => c.label === 'Designation') < table.columns.findIndex((c) => c.label === 'Name'), 'cargo column precedes the name column');
+    assert.equal(table.rows[0][2].v, 'Engineer');
+    assert.equal(table.rows[0][3].v, 'Eve');
+  });
+  test('frontend displays use the shared cargo-first label', () => {
+    const core = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'core.js'), 'utf8');
+    assert.ok(core.includes('export const empLabel'), 'one shared employee label helper');
+    const att = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'pages-attendance.js'), 'utf8');
+    assert.ok(att.includes('sticky-col-cargo'), 'monthly sheet has its own cargo column');
   });
 });

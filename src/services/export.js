@@ -437,6 +437,7 @@ export function monthlyTable(sheet, empInfo) {
   const columns = [
     { label: 'No.', width: 5 },
     { label: 'Location', width: 15 },
+    { label: 'Designation', width: 15 },
     { label: 'Name', width: 17 },
     { label: 'Surname', width: 17 },
     ...Array.from({ length: 31 }, (_, i) => ({ label: String(i + 1), width: 4.4 })),
@@ -449,6 +450,7 @@ export function monthlyTable(sheet, empInfo) {
     return [
       { v: idx + 1, fill: FILL_BLUE, align: 'center' },
       { v: info.location ?? '', fill: FILL_PEACH },
+      { v: info.designation ?? r.designationEn ?? '', fill: FILL_PEACH },
       { v: info.name ?? r.name, fill: FILL_PEACH },
       { v: info.surname ?? '', fill: FILL_PEACH },
       ...Array.from({ length: 31 }, (_, i) => {
