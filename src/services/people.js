@@ -128,7 +128,7 @@ export const peopleService = {
       where.push('e.joining_date <= ?');
       args.push(f.joiningTo);
     }
-    const limit = Math.min(Number(f.limit) || 500, 5000);
+    const limit = (f.limit === 0 || f.limit === '0') ? -1 : Math.min(Number(f.limit) || 500, 5000);
     const offset = Number(f.offset) || 0;
     const sql = `${LIST_SQL} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.employee_number LIMIT ? OFFSET ?`;
     const rows = db.prepare(sql).all(...args, limit, offset);
@@ -150,7 +150,12 @@ export const peopleService = {
         if (db.prepare('SELECT 1 FROM employees WHERE employee_number = ?').get(number)) throw conflict(`Employee ID ${number} already exists`);
       } else {
         const prefix = getSetting(db, 'employee_series_prefix') ?? 'EMP-';
-        const next = Number(getSetting(db, 'employee_series_next') ?? '1');
+        let next = Number(getSetting(db, 'employee_series_next') ?? '1');
+        if (!Number.isInteger(next) || next < 1) next = 1;
+        // Skip numbers already taken (e.g. created manually ahead of the counter);
+        // previously the collision rolled the counter back and jammed forever (A-11).
+        const taken = db.prepare('SELECT 1 FROM employees WHERE employee_number = ?');
+        while (taken.get(`${prefix}${String(next).padStart(4, '0')}`)) next++;
         number = `${prefix}${String(next).padStart(4, '0')}`;
         setSetting(db, 'employee_series_next', next + 1);
       }

@@ -113,10 +113,10 @@ export async function pageLeaveNew(m, q) {
     const balances = await get(`/employees/${id}/leave-summary`);
     balancesCache = balances;
     const settings = await get(`/employees/${id}/leave-settings`).catch(() => null);
-    compCredits = (settings?.credits ?? []).filter((c) => !c.used_application_id);
+    compCredits = (settings?.credits ?? []).filter((c) => Number(c.remaining_days ?? c.days) > 0);
     if (compCredits.length) {
       const srcKey = { on_leave: 'compSourceOnLeave', on_planned: 'compSourceOnPlanned', on_dayoff: 'compSourceOnDayoff' };
-      $('#lcomp').innerHTML = `<option value="">${esc(t('compCreditNone'))}</option>` + compCredits.map((c) => `<option value="${c.id}">${num(c.days)} ${esc(t('days'))} · ${esc(fmtDate(c.earned_date))} · ${esc(t(srcKey[c.source] ?? 'compSourceOnLeave'))}</option>`).join('');
+      $('#lcomp').innerHTML = `<option value="">${esc(t('compCreditNone'))}</option>` + compCredits.map((c) => `<option value="${c.id}">${num(Number(c.remaining_days ?? c.days))} ${esc(t('days'))} · ${esc(fmtDate(c.earned_date))} · ${esc(t(srcKey[c.source] ?? 'compSourceOnLeave'))}</option>`).join('');
       $('#compwrap').hidden = false;
       if (presetComp && compCredits.some((c) => c.id === presetComp)) $('#lcomp').value = String(presetComp);
     }
@@ -359,7 +359,7 @@ export async function pageLeaveTypes(m) {
     </tbody></table></div>`;
   const picker = (name, rows, labelFn, searchFn, selected) => `
     <label class="field"><span>${esc(labelFn.__label)}</span>
-      <input type="search" class="scope-q" data-target="${esc(name)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('search'))}">
+      <input type="search" class="scope-q" data-target="${esc(name)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('pageSearch'))}">
       <span class="scope-picker">${rows.length ? rows.map((r) => `<label class="check" data-scope="${esc(name)}" data-search="${esc(norm(searchFn(r)))}"><input type="checkbox" name="${esc(name)}" value="${esc(r.id)}" ${selected.has(Number(r.id)) ? 'checked' : ''}> ${esc(labelFn(r))}</label>`).join('') : `<span class="muted small">${esc(t('noData'))}</span>`}</span>
     </label>`;
   const form = (x = {}) => {

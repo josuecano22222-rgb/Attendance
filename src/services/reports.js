@@ -14,7 +14,15 @@ export function monthlySheet(db, clock, f) {
   const where = ['e.joining_date <= ?', '(e.relieving_date IS NULL OR e.relieving_date >= ?)'];
   const args = [to, from];
   if (f.status && f.status !== 'all') { where.push('e.status = ?'); args.push(f.status); }
-  else if (!f.status) { where.push(`e.status IN ('Active','On Notice')`); }
+  else if (!f.status && !f.employeeId) {
+    // Default register membership (A-02): everyone employed at some point in the
+    // month — current Active/On Notice staff, anyone with a relieving date that
+    // overlaps the month (leavers stay on the register for months they worked),
+    // or anyone with attendance recorded in the month. Inactive staff with no
+    // relieving date and no records are excluded; pick them via the status filter.
+    where.push(`(e.status IN ('Active','On Notice') OR e.relieving_date IS NOT NULL OR EXISTS (SELECT 1 FROM attendance a WHERE a.employee_id = e.id AND a.att_date BETWEEN ? AND ?))`);
+    args.push(from, to);
+  }
   for (const [key, col] of [['departmentId', 'department_id'], ['employeeId', 'id']]) {
     if (f[key]) { where.push(`e.${col} = ?`); args.push(Number(f[key])); }
   }
@@ -27,8 +35,8 @@ export function monthlySheet(db, clock, f) {
   const rulesMap = rulesByEmployee(db, emps.map((e) => e.id));
   const totals = { ...Object.fromEntries(CODES.map((c) => [c, 0])), WO: 0, unmarked: 0, late: 0, early: 0 };
 
+  const weekly = weekendFor(db);
   const rows = emps.map((e) => {
-    const weekly = weekendFor(db);
     const cells = days.map((d) => {
       const rec = byKey.get(`${e.id}|${d}`);
       let code;
@@ -40,7 +48,8 @@ export function monthlySheet(db, clock, f) {
         leaveId = rec.leave_application_id;
         if (rec.late_entry) totals.late++;
         if (rec.early_exit) totals.early++;
-      } else if (trackStart && d < trackStart) code = '';
+      } else if (d < e.joining_date || (e.relieving_date && d > e.relieving_date)) code = ''; // outside employment: blank, never unmarked (A-03)
+      else if (trackStart && d < trackStart) code = '';
       else if (weekly.includes(weekday(d)) || matchingRule(rulesMap.get(e.id) ?? [], d)) code = 'WO';
       else code = d > today ? '' : '-';
       if (code === '-') totals.unmarked++;
@@ -216,7 +225,7 @@ export function insights(db, clock) {
         `SELECT COUNT(DISTINCT employee_id) n FROM leave_applications WHERE status = 'Approved' AND from_date <= ? AND to_date >= ?`,
       ).get(today, today).n,
       pendingLeave: db.prepare(`SELECT COUNT(*) n FROM leave_applications WHERE status = 'Open'`).get().n,
-      compCreditsAvailable: db.prepare('SELECT COUNT(*) n FROM employee_comp_credits WHERE used_application_id IS NULL').get().n,
+      compCreditsAvailable: db.prepare('SELECT COUNT(*) n FROM employee_comp_credits WHERE used_days < days').get().n,
       compCreditsEarned30: db.prepare('SELECT COUNT(*) n FROM employee_comp_credits WHERE earned_date >= ?').get(from30).n,
       plannedNext7,
     },

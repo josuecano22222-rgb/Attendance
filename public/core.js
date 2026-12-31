@@ -1,4 +1,4 @@
-import { T } from './i18n.js';
+import { T, translateApiMessage } from './i18n.js';
 import { isAttCode, attLabel, attBadge } from './statuses.js';
 import { ic } from './icons.js';
 
@@ -99,7 +99,16 @@ export async function api(method, path, body) {
   if (!res.ok) {
     let data = {};
     try { data = await res.json(); } catch { /* not JSON */ }
-    const err = new Error(data.error?.message || res.statusText);
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      // Session expired or never signed in: reload into the sign-in gate (A-01).
+      try {
+        if (!sessionStorage.getItem('att.authRedirect')) {
+          sessionStorage.setItem('att.authRedirect', '1');
+          location.reload();
+        }
+      } catch { /* storage unavailable */ }
+    }
+    const err = new Error(translateApiMessage(data.error?.message || res.statusText, S.lang));
     err.code = data.error?.code;
     err.details = data.error?.details;
     throw err;
@@ -281,6 +290,13 @@ export function sparkline(values, { w = 220, h = 38, color = 'var(--accent)', mi
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" aria-hidden="true"><polygon points="${pad},${h} ${line} ${w - pad},${h}" fill="${esc(color)}" opacity="0.13"/><polyline points="${line}" fill="none" stroke="${esc(color)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
+/** Distinct integer axis ticks for small maxima (A-25): never [0, 1, 1]. */
+export function integerTicks(max) {
+  const top = Math.max(1, Math.ceil(Number(max) || 0));
+  if (top <= 2) return Array.from({ length: top + 1 }, (_, i) => i);
+  return [0, Math.ceil(top / 2), top];
+}
+
 /** Area line chart. points: [{label, v, title?}]. fmt formats axis + tooltip values. */
 export function lineChart(points, { h = 170, color = 'var(--accent)', fmt = (v) => String(Math.round(v)), suffix = '' } = {}) {
   if (!points?.length) return `<div class="muted">${esc(t('noData'))}</div>`;
@@ -289,9 +305,9 @@ export function lineChart(points, { h = 170, color = 'var(--accent)', fmt = (v) 
   const hi = Math.max(1, Math.ceil(Math.max(...vals) * 1.2));
   const X = (i) => padL + (i * (w - padL - padR)) / Math.max(1, points.length - 1);
   const Y = (v) => padT + (1 - v / hi) * (h - padT - padB);
-  const grid = [0, 0.5, 1].map((f) => {
-    const y = Y(hi * f).toFixed(1);
-    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" class="chart-grid"/><text x="${padL - 6}" y="${Number(y) + 3}" class="chart-axis" text-anchor="end">${esc(fmt(hi * f))}${esc(suffix)}</text>`;
+  const grid = integerTicks(hi).map((v) => {
+    const y = Y(v).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" class="chart-grid"/><text x="${padL - 6}" y="${Number(y) + 3}" class="chart-axis" text-anchor="end">${esc(fmt(v))}${esc(suffix)}</text>`;
   }).join('');
   const pts = points.map((p, i) => `${X(i).toFixed(1)},${Y(Number(p.v) || 0).toFixed(1)}`).join(' ');
   const dots = points.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(Number(p.v) || 0).toFixed(1)}" r="3" fill="${esc(color)}"><title>${esc(p.title ?? p.label)}: ${esc(fmt(Number(p.v) || 0))}${esc(suffix)}</title></circle>`).join('');
@@ -308,9 +324,9 @@ export function stackedBars(days, series, { h = 190, max = null } = {}) {
   const slot = (w - padL - padR) / days.length;
   const bw = Math.min(34, slot * 0.62);
   const Y = (v) => padT + (1 - v / yMax) * (h - padT - padB);
-  const grid = [0, 0.5, 1].map((f) => {
-    const y = Y(yMax * f).toFixed(1);
-    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" class="chart-grid"/><text x="${padL - 6}" y="${Number(y) + 3}" class="chart-axis" text-anchor="end">${num(Math.round(yMax * f))}</text>`;
+  const grid = integerTicks(yMax).map((v) => {
+    const y = Y(v).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" class="chart-grid"/><text x="${padL - 6}" y="${Number(y) + 3}" class="chart-axis" text-anchor="end">${num(v)}</text>`;
   }).join('');
   const body = days.map((d, i) => {
     const cx = padL + slot * i + slot / 2;

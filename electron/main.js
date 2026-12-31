@@ -36,7 +36,7 @@ function dataFile() {
 
 async function startBackend() {
   const { createServer } = await import(pathToFileURL(path.join(APP_ROOT, 'src', 'server.js')).href);
-  const { server } = createServer({ dbFile: dataFile() });
+  const { server } = createServer({ dbFile: dataFile(), requireAuth: true });
   httpServer = server;
   await new Promise((resolve, reject) => {
     server.once('error', reject);

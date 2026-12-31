@@ -44,6 +44,7 @@ function renderShell() {
           <button class="btn ghost icon-btn" id="notif-btn" aria-label="${esc(t('notifications'))}" data-tip="${esc(t('notifications'))}">${ic('bell')}<span id="notif-count" class="chip st-err" hidden></span></button>
           <button class="btn ghost icon-btn" id="lang-btn" aria-label="${esc(t('language'))}" data-tip="${esc(t('language'))}">${ic('globe')}</button>
           <button class="btn ghost icon-btn" id="theme-btn" aria-label="${esc(t('theme'))}" data-tip="${esc(t('theme'))}">${ic(S.settings.theme === 'dark' ? 'sun' : 'moon')}</button>
+          ${S.auth?.authenticated ? `<button class="btn ghost icon-btn" id="logout-btn" aria-label="${esc(t('signOut'))}" data-tip="${esc(t('signOut'))}">${ic('logout')}</button>` : ''}
         </div>
         <main id="main" tabindex="-1"></main>
       </div>
@@ -57,6 +58,7 @@ function renderShell() {
   $('#palette-btn').onclick = openPalette;
   $('#lang-btn').onclick = () => saveSettings({ language: S.lang === 'ar' ? 'en' : 'ar' });
   $('#theme-btn').onclick = () => saveSettings({ theme: S.settings.theme === 'dark' ? 'light' : 'dark' });
+  $('#logout-btn')?.addEventListener('click', async () => { try { await post('/auth/logout', {}); } catch { /* session may already be gone */ } location.reload(); });
   $('#notif-btn').onclick = showNotifications;
   loadNotifCount();
 }
@@ -102,8 +104,11 @@ async function pageSettings(m) {
   const wo = JSON.parse(s.weekly_off || '[0,6]');
   const flag = (name, val, label) => `<label class="check"><input type="checkbox" name="${name}" ${val === '1' ? 'checked' : ''}> ${esc(label)}</label>`;
   const outbox = await get('/outbox');
+  const isAdmin = S.auth?.user?.role === 'admin';
+  const users = isAdmin ? await get('/users').catch(() => []) : [];
   m.innerHTML = head(t('settings'), crumbLink(t('settings'), '#/settings')) +
     `<form id="sf" class="grid" style="gap:14px">
+      ${!isAdmin ? `<p class="notice">${esc(t('settingsAdminOnly'))}</p>` : ''}
       <section class="card"><h2>${esc(t('general'))}</h2><div class="form-grid">
         ${field(t('companyName'), `<input name="companyName" value="${esc(s.company_name)}">`)}
         ${field(t('timezone'), `<input name="timezone" list="tzlist" value="${esc(s.timezone)}"><datalist id="tzlist">${['Europe/Amsterdam', 'UTC', 'Africa/Cairo', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'America/New_York'].map((z) => `<option value="${z}">`).join('')}</datalist>`)}
@@ -123,20 +128,34 @@ async function pageSettings(m) {
         ${flag('leaveProhibitSelfApproval', s.leave_prohibit_self_approval, t('prohibitSelf'))}
         ${flag('leaveApproverRequired', s.leave_approver_required, t('approverRequired'))}
         ${field(t('leaveBackdated'), `<input type="number" min="0" name="leaveBackdatedDays" value="${esc(s.leave_backdated_days)}">`)}
+        ${field(t('leaveYearStart'), `<input name="leaveYearStart" maxlength="5" placeholder="01-01" value="${esc(s.leave_year_start ?? '01-01')}">`)}
       </div></section>
       <div class="row"><button class="btn primary" type="submit">${esc(t('save'))}</button></div>
     </form>
+    ${isAdmin ? `<section class="card" style="margin-top:14px"><h2>${esc(t('usersTitle'))}</h2>
+      ${users.length ? `<div class="table-wrap" style="border:none"><table><tbody>
+        ${users.map((u) => `<tr><td><strong>${esc(u.username)}</strong></td><td>${esc(t(u.role === 'admin' ? 'roleAdmin' : u.role === 'manager' ? 'roleManager' : 'roleViewer'))}</td><td>${esc(S.meta.employees.find((e) => e.id === u.employeeId) ? empName(S.meta.employees.find((e) => e.id === u.employeeId)) : '—')}</td><td>${u.active ? `<span class="chip st-ok">${esc(t('active'))}</span>` : `<span class="chip st-neutral">${esc(t('inactive'))}</span>`}</td><td><button type="button" class="btn sm" data-user-toggle="${u.id}" data-user-active="${u.active ? '1' : '0'}">${esc(u.active ? t('deactivate') : t('reactivate'))}</button></td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}
+      <form id="user-add" class="row" style="margin-top:10px;align-items:flex-end">
+        ${field(t('username'), `<input name="username" required autocomplete="username">`)}
+        ${field(t('password'), `<input name="password" type="password" required minlength="8" autocomplete="new-password">`)}
+        ${field(t('role'), `<select name="role">${opts([{ v: 'viewer', l: t('roleViewer') }, { v: 'manager', l: t('roleManager') }, { v: 'admin', l: t('roleAdmin') }], 'v', (r) => r.l, 'viewer')}</select>`)}
+        ${field(t('linkedEmployee'), `<select name="employeeId"><option value="">—</option>${opts(S.meta.employees, 'id', (r) => empName(r), '')}</select>`)}
+        <button class="btn primary" type="submit">${esc(t('addUser'))}</button>
+      </form>
+    </section>` : ''}
     <section class="card danger-zone" style="margin-top:14px"><h2>${esc(t('databaseSettings'))}</h2>
-      <div class="row">
+      ${!isAdmin ? `<p class="muted small">${esc(t('databaseAdminOnly'))}</p>` : ''}
+      <div class="row" ${isAdmin ? '' : 'hidden'}>
         <button class="btn" type="button" id="backup-db">${ic('database')} ${esc(t('backupDatabase'))}</button>
         <label class="btn" for="restore-file">${ic('upload')} ${esc(t('restoreDatabase'))}</label>
         <input type="file" id="restore-file" accept=".sqlite,.db" hidden>
         <span class="muted small" id="restore-name"></span>
         <button class="btn danger" type="button" id="restore-go" disabled>${esc(t('restoreDatabase'))}</button>
       </div>
-      <p class="muted small">${esc(t('restoreWarning'))}</p>
-      <p class="muted" style="margin-top:14px">${esc(t('resetDatabaseWarning'))}</p>
-      <div class="row"><button class="btn danger" type="button" id="reset-db">${esc(t('resetDatabase'))}</button></div>
+      <p class="muted small" ${isAdmin ? '' : 'hidden'}>${esc(t('restoreWarning'))}</p>
+      <p class="muted" style="margin-top:14px" ${isAdmin ? '' : 'hidden'}>${esc(t('resetDatabaseWarning'))}</p>
+      <div class="row" ${isAdmin ? '' : 'hidden'}><button class="btn danger" type="button" id="reset-db">${esc(t('resetDatabase'))}</button></div>
     </section>
     <section class="card" style="margin-top:14px"><h2>${esc(t('emailOutbox'))}</h2><p class="muted small">${esc(t('emailNotSent'))}</p>${outbox.length ? `<div class="table-wrap" style="border:none"><table><tbody>${outbox.map((o) => `<tr><td class="small num">${esc(fmtDateTime(o.created_at))}</td><td>${esc(o.subject)}</td><td class="small">${esc(o.to_address || '—')}</td><td><span class="chip st-warn">${esc(o.status === 'Queued' ? t('queuedNotSent') : o.status)}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
   $('#sf').onsubmit = async (e) => {
@@ -152,10 +171,27 @@ async function pageSettings(m) {
       leaveProhibitSelfApproval: !!v.leaveProhibitSelfApproval,
       leaveApproverRequired: !!v.leaveApproverRequired,
       leaveBackdatedDays: v.leaveBackdatedDays ?? '',
+      leaveYearStart: v.leaveYearStart ?? '01-01',
     };
     await saveSettings(body);
     toast(t('savedOk'));
   };
+  if (isAdmin) {
+    $$('[data-user-toggle]', m).forEach((b) => {
+      b.onclick = async () => {
+        try { await put('/users/' + b.dataset.userToggle, { active: b.dataset.userActive !== '1' }); toast(t('save') + ' ✓'); refresh(); }
+        catch (err) { fail(err); }
+      };
+    });
+    $('#user-add')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = formValues(e.target);
+      try {
+        await post('/users', { username: v.username, password: v.password, role: v.role, employeeId: v.employeeId ? Number(v.employeeId) : null });
+        toast(t('addUser') + ' ✓'); refresh();
+      } catch (err) { fail(err); }
+    });
+  }
   let restoreData = null;
   $('#backup-db').onclick = async () => {
     try {
@@ -323,8 +359,45 @@ function pinShellBars(main) {
   if (sel) sel.style.top = `${y}px`;
 }
 
+function renderAuthGate(setup) {
+  document.body.innerHTML = `
+    <div class="auth-gate">
+      <form class="card auth-card" id="auth-form">
+        <div class="brand" style="justify-content:center"><img class="brand-ic" src="/icon.png" alt="" width="38" height="38"></div>
+        <h1 style="text-align:center;margin:6px 0">${esc(t('appName'))}</h1>
+        <p class="muted small" style="text-align:center">${esc(t(setup ? 'adminSetupHint' : 'signInHint'))}</p>
+        ${field(t('username'), '<input name="username" required autocomplete="username">')}
+        ${field(t('password'), `<input name="password" type="password" required minlength="8" autocomplete="${setup ? 'new-password' : 'current-password'}">`)}
+        ${setup ? field(t('confirmPassword'), '<input name="confirm" type="password" required minlength="8" autocomplete="new-password">') : ''}
+        <p class="notice err" id="auth-error" role="alert" hidden></p>
+        <button class="btn primary" type="submit" style="width:100%">${esc(t(setup ? 'createAdminAccount' : 'signIn'))}</button>
+      </form>
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+    </div>`;
+  const form = $('#auth-form');
+  form.querySelector('input[name=username]')?.focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(form);
+    const errEl = $('#auth-error');
+    const showErr = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
+    if (setup && v.password !== v.confirm) return showErr(t('passwordsDoNotMatch'));
+    try {
+      await post(setup ? '/auth/setup' : '/auth/login', { username: v.username, password: v.password });
+      location.reload();
+    } catch (err) {
+      showErr(err.code === 'UNAUTHORIZED' ? t('loginFailed') : err.message);
+    }
+  };
+}
+
 async function boot() {
   mountIcons();
+  let auth = null;
+  try { auth = await get('/auth/status'); } catch { auth = null; }
+  S.auth = auth;
+  if (auth?.authenticated) { try { sessionStorage.removeItem('att.authRedirect'); } catch { /* storage unavailable */ } }
+  if (auth && (auth.setupNeeded || auth.authRequired) && !auth.authenticated) { renderAuthGate(auth.setupNeeded); return; }
   S.settings = await get('/settings');
   S.lang = S.settings.language === 'ar' ? 'ar' : 'en';
   renderShell();

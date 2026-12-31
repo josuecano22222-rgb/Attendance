@@ -1,6 +1,6 @@
 {
   "name": "attendance-absence-system",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Attendance and absence management: web app and desktop app (Electron), Node 22+ built-in SQLite",
@@ -23,7 +23,7 @@
   },
   "main": "electron/main.js",
   "build": {
-    "appId": "com.example.attendance",
+    "appId": "com.attendance.desktop",
     "productName": "Attendance and Absence",
     "directories": {
       "output": "release",
@@ -33,7 +33,8 @@
       "electron/**/*",
       "src/**/*",
       "public/**/*",
-      "package.json"
+      "package.json",
+      "assets/**/*"
     ],
     "extraMetadata": {
       "main": "electron/main.js"
@@ -45,7 +46,7 @@
       ],
       "category": "Office",
       "icon": "build/icon.png",
-      "maintainer": "support@example.com",
+      "maintainer": "josuecano22222-rgb",
       "synopsis": "Attendance and absence management",
       "description": "Attendance tracking, leave management and monthly sheets. Runs offline on this computer."
     },
@@ -69,11 +70,27 @@
   },
   "homepage": "https://github.com/josuecano22222-rgb/Attendance",
   "author": {
-    "name": "Attendance and Absence Team",
-    "email": "support@example.com"
+    "name": "josuecano22222-rgb",
+    "url": "https://github.com/josuecano22222-rgb"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
     "pdfkit": "^0.21.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.0"
+    },
+    "semver": "^7.8.6",
+    "minimatch": "^11.0.31",
+    "tar": "^8.2.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/josuecano22222-rgb/Attendance.git"
+  },
+  "bugs": {
+    "url": "https://github.com/josuecano22222-rgb/Attendance/issues"
   }
 }

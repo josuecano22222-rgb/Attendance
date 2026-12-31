@@ -167,9 +167,12 @@ export function entitlementBreakdown(db, clock, employeeId, year) {
 }
 
 /**
- * Creates any missing year allocations for the employee's entitlement rules.
- * Idempotent: a type-year with an existing Submitted allocation is left alone,
- * so manually granted allocations are never duplicated or overwritten.
+ * Syncs year allocations for the employee's entitlement rules with the rules as
+ * they read today. Idempotent and safe to run often (profile views, startup, marks):
+ * - missing allocations are created (upfront full amount / monthly elapsed share);
+ * - entitlement-created allocations are topped up or reduced with an `adjustment`
+ *   ledger entry when the accrued amount has grown (monthly mode — A-05) or the
+ *   rule was edited (A-06). Manually granted allocations are never auto-adjusted.
  */
 export function ensureYearAllocations(db, clock, employeeId, year) {
   const emp = employeeOrThrow(db, employeeId);
@@ -177,32 +180,141 @@ export function ensureYearAllocations(db, clock, employeeId, year) {
   if (!Number.isInteger(y)) throw bad('Enter a valid year');
   return transaction(db, () => {
     const created = [];
+    const adjusted = [];
     const rows = db.prepare('SELECT * FROM employee_leave_entitlements WHERE employee_id = ? ORDER BY leave_type_id').all(emp.id);
+    const findAlloc = db.prepare(
+      `SELECT * FROM leave_allocations
+       WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ? LIMIT 1`,
+    );
     for (const ent of rows) {
       const win = coveredWindow(db, ent, y);
       if (!win) continue;
       const amount = entitlementYearAmount(db, ent, y, clock.today());
-      if (!(amount > 0)) continue;
-      const existing = db.prepare(
-        `SELECT id FROM leave_allocations
-         WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ? LIMIT 1`,
-      ).get(emp.id, ent.leave_type_id, win.coveredTo, win.coveredFrom);
-      if (existing) continue;
+      const existing = findAlloc.get(emp.id, ent.leave_type_id, win.coveredTo, win.coveredFrom);
       const now = clock.now();
-      const r = db.prepare(
-        `INSERT INTO leave_allocations (employee_id, leave_type_id, from_date, to_date, new_leaves, policy_assignment_id, status, created_at)
-         VALUES (?, ?, ?, ?, ?, NULL, 'Submitted', ?)`,
-      ).run(emp.id, ent.leave_type_id, win.coveredFrom, win.coveredTo, amount, now);
-      const id = Number(r.lastInsertRowid);
+      if (!existing) {
+        if (!(amount > 0)) continue;
+        const r = db.prepare(
+          `INSERT INTO leave_allocations (employee_id, leave_type_id, from_date, to_date, new_leaves, policy_assignment_id, status, created_at)
+           VALUES (?, ?, ?, ?, ?, NULL, 'Submitted', ?)`,
+        ).run(emp.id, ent.leave_type_id, win.coveredFrom, win.coveredTo, amount, now);
+        const id = Number(r.lastInsertRowid);
+        db.prepare(
+          `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+           VALUES (?, ?, ?, ?, ?, 'allocation', 'leave_allocation', ?, ?, ?)`,
+        ).run(emp.id, ent.leave_type_id, win.coveredFrom, win.coveredTo, amount, id, `Entitlement allocation #${id}`, now);
+        audit(db, 'leave_allocation', id, 'create', { employee: emp.id, source: 'entitlement', year: y, days: amount });
+        created.push({ id, leaveTypeId: ent.leave_type_id, leaves: amount, fromDate: win.coveredFrom, toDate: win.coveredTo });
+        continue;
+      }
+      // Existing allocation: adjust only when this system created it (its first
+      // ledger entry carries the Entitlement remark). Manual grants stay untouched.
+      const managed = db.prepare(
+        "SELECT 1 FROM leave_ledger WHERE source_type = 'leave_allocation' AND source_id = ? AND remarks LIKE 'Entitlement allocation%' LIMIT 1",
+      ).get(existing.id);
+      if (!managed) continue;
+      const credited = Number(db.prepare(
+        "SELECT COALESCE(SUM(leaves), 0) AS v FROM leave_ledger WHERE source_type = 'leave_allocation' AND source_id = ? AND transaction_type IN ('allocation', 'adjustment')",
+      ).get(existing.id).v);
+      const diff = round2(amount - credited);
+      if (!diff) continue;
       db.prepare(
         `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
-         VALUES (?, ?, ?, ?, ?, 'allocation', 'leave_allocation', ?, ?, ?)`,
-      ).run(emp.id, ent.leave_type_id, win.coveredFrom, win.coveredTo, amount, id, `Entitlement allocation #${id}`, now);
-      audit(db, 'leave_allocation', id, 'create', { employee: emp.id, source: 'entitlement', year: y, days: amount });
-      created.push({ id, leaveTypeId: ent.leave_type_id, leaves: amount, fromDate: win.coveredFrom, toDate: win.coveredTo });
+         VALUES (?, ?, ?, ?, ?, 'adjustment', 'leave_allocation', ?, ?, ?)`,
+      ).run(emp.id, ent.leave_type_id, win.coveredFrom, win.coveredTo, diff, existing.id, `Entitlement adjustment for ${y}`, now);
+      if (amount > 0) {
+        db.prepare('UPDATE leave_allocations SET new_leaves = ? WHERE id = ?').run(amount, existing.id);
+      }
+      audit(db, 'leave_allocation', existing.id, 'adjust', { employee: emp.id, source: 'entitlement', year: y, days: diff, credited: round2(amount) });
+      adjusted.push({ id: existing.id, leaveTypeId: ent.leave_type_id, adjustment: diff, credited: round2(amount) });
     }
-    return { created };
+    return { created, adjusted };
   });
+}
+
+/**
+ * Year-end rollover for one company year (A-07): for every entitlement rule with a
+ * carry-over cap, the unused balance of that year's allocation expires except up to
+ * the cap, which is posted as a carry_forward into the next year's allocation.
+ * Idempotent — a second run posts nothing. Rules without a cap are left alone:
+ * their unused days simply lapse because balances are bound to their own period.
+ */
+export function applyYearEndCarryOver(db, clock, year) {
+  const y = Number(year);
+  if (!Number.isInteger(y)) throw bad('Enter a valid year');
+  return transaction(db, () => {
+    const results = [];
+    const findAlloc = db.prepare(
+      `SELECT * FROM leave_allocations
+       WHERE employee_id = ? AND leave_type_id = ? AND status = 'Submitted' AND from_date <= ? AND to_date >= ? LIMIT 1`,
+    );
+    const ents = db.prepare('SELECT * FROM employee_leave_entitlements ORDER BY employee_id, leave_type_id').all();
+    for (const ent of ents) {
+      const win = coveredWindow(db, ent, y);
+      if (!win) continue;
+      const capEnt = Number(ent.carryover_days) || 0;
+      if (!(capEnt > 0)) continue;
+      const type = db.prepare('SELECT * FROM leave_types WHERE id = ?').get(ent.leave_type_id);
+      if (!type) continue;
+      let cap = capEnt;
+      if (Number(type.carry_forward_max) > 0) cap = Math.min(cap, Number(type.carry_forward_max));
+      const alloc = findAlloc.get(ent.employee_id, ent.leave_type_id, win.coveredTo, win.coveredFrom);
+      if (!alloc) continue;
+      const already = db.prepare("SELECT 1 FROM leave_ledger WHERE source_type = 'year_end_carryover' AND source_id = ? LIMIT 1").get(alloc.id);
+      if (already) {
+        results.push({ employeeId: ent.employee_id, leaveTypeId: ent.leave_type_id, year: y, carried: 0, expired: 0, alreadyApplied: true });
+        continue;
+      }
+      const nextWin = coveredWindow(db, ent, y + 1);
+      if (!nextWin) continue;
+      ensureYearAllocations(db, clock, ent.employee_id, y + 1);
+      const nextAlloc = findAlloc.get(ent.employee_id, ent.leave_type_id, nextWin.coveredTo, nextWin.coveredFrom);
+      if (!nextAlloc) continue;
+      const balance = Number(db.prepare(
+        `SELECT COALESCE(SUM(leaves), 0) AS v FROM leave_ledger
+         WHERE employee_id = ? AND leave_type_id = ? AND from_date >= ? AND to_date <= ?`,
+      ).get(ent.employee_id, ent.leave_type_id, alloc.from_date, alloc.to_date).v);
+      const unused = Math.max(0, round2(balance));
+      const carried = Math.min(unused, cap);
+      const expiredAmt = round2(unused - carried); // forfeited remainder (reported)
+      const now = clock.now();
+      // The whole unused balance leaves the source period; the carried part is
+      // then re-posted into the next year below, so neither period double-counts.
+      if (unused > 0) {
+        db.prepare(
+          `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+           VALUES (?, ?, ?, ?, ?, 'expiry', 'year_end_carryover', ?, ?, ?)`,
+        ).run(ent.employee_id, ent.leave_type_id, alloc.from_date, alloc.to_date, -unused, alloc.id, `Year-end expiry ${y}`, now);
+      }
+      if (carried > 0) {
+        db.prepare(
+          `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+           VALUES (?, ?, ?, ?, ?, 'carry_forward', 'year_end_carryover', ?, ?, ?)`,
+        ).run(ent.employee_id, ent.leave_type_id, nextAlloc.from_date, nextAlloc.to_date, carried, alloc.id, `Carried forward from ${y}`, now);
+      }
+      if (expiredAmt > 0 || carried > 0) {
+        audit(db, 'leave_allocation', alloc.id, 'year_end', { employee: ent.employee_id, year: y, carried, expired: expiredAmt, cap });
+      }
+      results.push({ employeeId: ent.employee_id, leaveTypeId: ent.leave_type_id, year: y, carried, expired: expiredAmt });
+    }
+    return results;
+  });
+}
+
+/** Startup/periodic sync for everyone: current-year accrual top-ups plus the
+ *  previous year's carry-over rollover. Cheap when nothing changed. */
+export function syncAllEntitlements(db, clock) {
+  const year = yearOfDate(db, clock.today());
+  const ids = db.prepare('SELECT DISTINCT employee_id FROM employee_leave_entitlements').all().map((r) => r.employee_id);
+  let created = 0;
+  let adjusted = 0;
+  for (const id of ids) {
+    const r = ensureYearAllocations(db, clock, id, year);
+    created += r.created.length;
+    adjusted += r.adjusted.length;
+  }
+  const carryOver = applyYearEndCarryOver(db, clock, year - 1);
+  return { employees: ids.length, created, adjusted, carryOver };
 }
 
 /** Creates or updates the employee's entitlement rule for one leave type, then syncs allocations. */
@@ -233,12 +345,14 @@ export function upsertEntitlement(db, clock, employeeId, leaveTypeId, raw) {
     return db.prepare('SELECT * FROM employee_leave_entitlements WHERE id = ?').get(id);
   });
   // Keep balances real: credit the current leave year now and next year's upfront grant.
+  // Editing an existing rule posts the difference as an adjustment (A-06); the
+  // adjustments are returned so the UI can tell the user the balance moved.
   const year = yearOfDate(db, clock.today());
-  transaction(db, () => {
-    ensureYearAllocations(db, clock, emp.id, year);
-    ensureYearAllocations(db, clock, emp.id, year + 1);
-  });
-  return row;
+  const sync = transaction(db, () => ({
+    current: ensureYearAllocations(db, clock, emp.id, year),
+    next: ensureYearAllocations(db, clock, emp.id, year + 1),
+  }));
+  return { ...row, adjustments: [...sync.current.adjusted, ...sync.next.adjusted] };
 }
 
 export function removeEntitlement(db, clock, employeeId, entitlementId) {
@@ -482,7 +596,7 @@ export function scanCompCredits(db, clock, employeeId, opts = {}) {
     const apps = approvedLeaveApps(db, emp.id, from, to);
     const planned = patternDateMap(db, emp.id, from, to);
     const rows = db.prepare(
-      'SELECT att_date, status FROM attendance WHERE employee_id = ? AND att_date BETWEEN ? AND ? ORDER BY att_date',
+      'SELECT id, att_date, status FROM attendance WHERE employee_id = ? AND att_date BETWEEN ? AND ? ORDER BY att_date',
     ).all(emp.id, from, to);
     const now = clock.now();
     const created = [];
@@ -505,14 +619,15 @@ export function scanCompCredits(db, clock, employeeId, opts = {}) {
       if (!source) continue;
       const existing = db.prepare('SELECT id FROM employee_comp_credits WHERE employee_id = ? AND earned_date = ?').get(emp.id, date);
       if (existing) {
+        db.prepare('UPDATE employee_comp_credits SET source_attendance_id = ? WHERE id = ? AND source_attendance_id IS NULL').run(row.id, existing.id);
         alreadyKnown++;
         continue;
       }
       const note = `${compLabel(source)} (${row.status})`;
       const r = db.prepare(
-        `INSERT INTO employee_comp_credits (employee_id, earned_date, days, source, leave_type_id, application_id, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(emp.id, date, days, source, app?.leave_type_id ?? planned.get(date)?.leave_type_id ?? null, app?.id ?? null, note, now);
+        `INSERT INTO employee_comp_credits (employee_id, earned_date, days, source, leave_type_id, application_id, note, created_at, source_attendance_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(emp.id, date, days, source, app?.leave_type_id ?? planned.get(date)?.leave_type_id ?? null, app?.id ?? null, note, now, row.id);
       const id = Number(r.lastInsertRowid);
       audit(db, 'employee_comp_credit', id, 'create', { employeeId: emp.id, earnedDate: date, days, source });
       created.push({ id, date, days, source, leaveTypeId: app?.leave_type_id ?? planned.get(date)?.leave_type_id ?? null });
@@ -527,7 +642,20 @@ export function listCompCredits(db, employeeId) {
     `SELECT c.*, t.name_en AS leave_type_name_en, t.name_ar AS leave_type_name_ar, t.color AS leave_type_color
      FROM employee_comp_credits c LEFT JOIN leave_types t ON t.id = c.leave_type_id
      WHERE c.employee_id = ? ORDER BY c.earned_date DESC, c.id DESC`,
-  ).all(emp.id);
+  ).all(emp.id).map((r) => ({ ...r, remaining_days: round2(Number(r.days) - Number(r.used_days ?? 0)) }));
+}
+
+/**
+ * Days of this credit still spendable: earned minus already consumed minus what
+ * open applications have reserved at submit time (A-14 reservation rule).
+ * `excludeApplicationId` frees the caller's own reservation (used at approval).
+ */
+export function compCreditRemaining(db, credit, excludeApplicationId = 0) {
+  if (!credit) return 0;
+  const reserved = Number(db.prepare(
+    "SELECT COALESCE(SUM(total_days), 0) AS v FROM leave_applications WHERE comp_credit_id = ? AND status = 'Open' AND id <> ?",
+  ).get(credit.id, Number(excludeApplicationId) || 0).v);
+  return round2(Number(credit.days) - Number(credit.used_days ?? 0) - reserved);
 }
 
 export function removeCompCredit(db, clock, employeeId, creditId) {
@@ -535,7 +663,10 @@ export function removeCompCredit(db, clock, employeeId, creditId) {
   return transaction(db, () => {
     const row = db.prepare('SELECT * FROM employee_comp_credits WHERE id = ? AND employee_id = ?').get(Number(creditId), emp.id);
     if (!row) throw notFound('Compensatory credit not found');
-    if (row.used_application_id) throw conflict(`This credit already funded leave #${row.used_application_id} and cannot be deleted`);
+    if (Number(row.used_days ?? 0) > 0 || row.used_application_id) throw conflict(`This credit already funded leave #${row.used_application_id} and cannot be deleted`);
+    if (db.prepare("SELECT 1 FROM leave_applications WHERE comp_credit_id = ? AND status = 'Open' LIMIT 1").get(row.id)) {
+      throw conflict('This credit is reserved by an open leave application and cannot be deleted');
+    }
     db.prepare('DELETE FROM employee_comp_credits WHERE id = ?').run(row.id);
     audit(db, 'employee_comp_credit', row.id, 'delete', { employeeId: emp.id, earnedDate: row.earned_date });
     return { ok: true };

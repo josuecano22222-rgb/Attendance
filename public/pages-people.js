@@ -163,7 +163,7 @@ export async function pageEmployees(m, q) {
   const optName = (rows, id) => { const r = rows.find((x) => String(x.id) === String(id)); return r ? pick(r.name_en, r.name_ar) : ''; };
   const chipFor = (key, label, text) => `<span class="fchip">${esc(label)}: <strong>${esc(text)}</strong><button type="button" data-clear="${key}" aria-label="${esc(t('resetFilters'))}: ${esc(label)}">${ic('x', 'sm')}</button></span>`;
   const chips = [
-    f.q ? chipFor('q', t('search'), f.q) : '',
+    f.q ? chipFor('q', t('pageSearch'), f.q) : '',
     f.status !== 'all' ? chipFor('status', t('status'), statusText(f.status)) : '',
     f.departmentId ? chipFor('departmentId', t('department'), optName(S.meta.departments, f.departmentId)) : '',
     f.maritalStatus ? chipFor('maritalStatus', t('maritalStatus'), t(f.maritalStatus === 'Married' ? 'married' : 'single')) : '',
@@ -173,7 +173,7 @@ export async function pageEmployees(m, q) {
   ].filter(Boolean);
   const tools = `<div class="card emp-tools">
     <div class="filters" style="margin:0">
-      ${field(t('search'), `<input type="search" id="fq" value="${esc(f.q)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('searchPeople'))}">`)}
+      ${field(t('pageSearch'), `<input type="search" id="fq" value="${esc(f.q)}" placeholder="${esc(t('searchPeople'))}" aria-label="${esc(t('searchPeople'))}">`)}
       ${field(t('status'), `<select id="fs">${opts([{ v: 'all', l: t('allStatuses') }, ...['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'].map((s) => ({ v: s, l: statusText(s) }))], 'v', (r) => r.l, f.status)}</select>`)}
       ${field(t('department'), `<select id="fd">${opts(S.meta.departments, 'id', deptName, f.departmentId, t('allDepartments'))}</select>`)}
       <button type="button" class="btn ghost" id="adv-toggle" aria-expanded="${advActive}" aria-controls="adv-row">${ic('sliders')} ${esc(t('advancedFilters'))}</button>
@@ -382,7 +382,8 @@ export function importDialog(dataset) {
   let parsed = null;
   const optsHtml = dataset === 'employees'
     ? `<label class="check"><input type="checkbox" id="imp-opt-dept" checked> ${esc(t('createMissingDepartments'))}</label>
-       <label class="check"><input type="checkbox" id="imp-opt-update"> ${esc(t('updateExistingEmployees'))}</label>`
+       <label class="check"><input type="checkbox" id="imp-opt-update"> ${esc(t('updateExistingEmployees'))}</label>
+       ${field(t('importDateFormat'), `<select id="imp-opt-dates"><option value="DMY">${esc(t('dateDMY'))}</option><option value="MDY">${esc(t('dateMDY'))}</option></select>`)}`
     : '';
   const html = `<p class="muted small" style="margin-top:0">${esc(t('importFileHint'))}</p>
     <div class="row" style="justify-content:flex-start">
@@ -413,6 +414,7 @@ export function importDialog(dataset) {
           options: {
             createDepartments: !!$('#imp-opt-dept', ov)?.checked,
             updateExisting: !!$('#imp-opt-update', ov)?.checked,
+            dateFormat: $('#imp-opt-dates', ov)?.value || 'DMY',
           },
         };
       };
@@ -446,7 +448,7 @@ export function importDialog(dataset) {
             ${s.departmentsToCreate?.length ? `<span class="chip st-warn">${esc(t('departmentsCreated'))}: ${s.departmentsToCreate.map(esc).join(', ')}</span>` : ''}
           </div>
           <div class="table-wrap" style="max-height:340px;margin-top:10px"><table><thead><tr><th>#</th><th>${esc(t('name'))}</th><th>${esc(t('status'))}</th><th></th></tr></thead><tbody>
-          ${shown.map((r) => { const [cls, lk] = stChip[r.status]; const detail = [...(r.errors ?? []), ...(r.warnings ?? [])].join('; '); return `<tr><td class="num">${r.row}</td><td>${esc([r.employeeNumber, r.label].filter(Boolean).join(' · ') || r.label)}</td><td><span class="chip ${cls}">${esc(t(lk))}</span></td><td class="small">${esc(detail)}</td></tr>`; }).join('')}
+          ${shown.map((r) => { const [cls, lk] = stChip[r.status]; const detail = [...(r.errors ?? []), ...(r.warnings ?? [])].join('; '); return `<tr><td class="num">${r.row}</td><td>${esc([r.employeeNumber, r.label].filter(Boolean).join(' · ') || r.label)}${r.joiningDate ? ` <span class="muted small">· ${esc(r.joiningDate)}</span>` : ''}</td><td><span class="chip ${cls}">${esc(t(lk))}</span></td><td class="small">${esc(detail)}</td></tr>`; }).join('')}
           </tbody></table></div>
           ${prev.rows.length > cap ? `<p class="muted small">${esc(t('showingRowsOf').replace('{n}', String(cap)).replace('{total}', num(prev.rows.length)))}</p>` : ''}
           <div class="row" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn primary" id="imp-commit" ${canImport ? '' : 'disabled'}>${esc(t('doImport'))} (${num(s.ready + s.update)})</button></div>`;
@@ -671,8 +673,9 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     const patHtml = (d.patterns ?? []).length ? d.patterns.map((p, i) => `<div class="do-rule"><div><strong><span class="swatch" style="background:${esc(p.leave_type_color ?? '#2563eb')}"></span>${esc(patTextLs(p))}</strong> <span class="muted small">· ${esc(pick(p.leave_type_name_en, p.leave_type_name_ar))}${p.note ? ` · ${esc(p.note)}` : ''}</span><div class="muted small">${validityText(p) ? `${esc(validityText(p))} · ` : ''}${esc(t('nextPlannedLeave'))}: ${esc(nextPlannedLs(p))}</div></div><div class="row"><button type="button" class="btn sm" data-ls-pat-edit="${i}">${esc(t('edit'))}</button> <button type="button" class="btn sm danger" data-ls-pat-del="${i}">${esc(t('delete'))}</button></div></div>`).join('') : `<p class="muted">${esc(t('noPlannedPatterns'))}</p>`;
     const srcKey = { on_leave: 'compSourceOnLeave', on_planned: 'compSourceOnPlanned', on_dayoff: 'compSourceOnDayoff' };
     const creditsHtml = (d.credits ?? []).length ? d.credits.map((c, i) => {
-      const used = !!c.used_application_id;
-      return `<div class="do-rule"><div><strong>${num(c.days)} ${esc(t('days'))}</strong> <span class="muted small">· ${esc(t(srcKey[c.source] ?? 'compSourceOnLeave'))}${c.leave_type_name_en ? ` · ${esc(pick(c.leave_type_name_en, c.leave_type_name_ar))}` : ''}</span><div class="muted small">${esc(t('compEarnedOn'))} ${esc(fmtDate(c.earned_date))}${used ? ` · ${esc(t('compCreditBadge'))}: #${c.used_application_id}` : ''}${c.note ? ` · ${esc(c.note)}` : ''}</div></div><div class="row">${used ? `<span class="chip st-neutral">${esc(t('compCreditBadge'))} · #${c.used_application_id}</span>` : `<a class="btn sm primary" href="#/leave/new?employeeId=${id}&compCreditId=${c.id}">${esc(t('compRequestLeave'))}</a> <button type="button" class="btn sm danger" data-ls-credit-del="${i}">${esc(t('delete'))}</button>`}</div></div>`;
+      const remaining = Number(c.remaining_days ?? c.days);
+      const used = remaining <= 0;
+      return `<div class="do-rule"><div><strong>${num(remaining)} ${esc(t('days'))}</strong>${remaining > 0 && Number(c.used_days ?? 0) > 0 ? ` <span class="muted small">· ${esc(t('compPartiallyUsed'))} (${num(c.used_days)} / ${num(c.days)})</span>` : ''} <span class="muted small">· ${esc(t(srcKey[c.source] ?? 'compSourceOnLeave'))}${c.leave_type_name_en ? ` · ${esc(pick(c.leave_type_name_en, c.leave_type_name_ar))}` : ''}</span><div class="muted small">${esc(t('compEarnedOn'))} ${esc(fmtDate(c.earned_date))}${used ? ` · ${esc(t('compCreditBadge'))}: #${c.used_application_id}` : ''}${c.note ? ` · ${esc(c.note)}` : ''}</div></div><div class="row">${used ? `<span class="chip st-neutral">${esc(t('compCreditBadge'))} · #${c.used_application_id}</span>` : `<a class="btn sm primary" href="#/leave/new?employeeId=${id}&compCreditId=${c.id}">${esc(t('compRequestLeave'))}</a> <button type="button" class="btn sm danger" data-ls-credit-del="${i}">${esc(t('delete'))}</button>`}</div></div>`;
     }).join('') : `<p class="muted">${esc(t('noCompCredits'))}</p>`;
     const upcoming = (d.previewDates ?? []).filter((x) => x.date >= S.meta.today).slice(0, 14);
     const previewHtml = `<h3 style="margin:18px 0 6px">${esc(t('nextPlannedLeave'))}</h3>${upcoming.length ? `<div class="row">${upcoming.map((x) => `<span class="chip st-ok" title="${esc(pick(x.leaveTypeNameEn, x.leaveTypeNameAr))}">${esc(fmtDate(x.date))}</span>`).join('')}</div>` : `<p class="muted small">${esc(t('noData'))}</p>`}${(d.previewConflicts ?? []).length ? `<p class="small" style="margin-top:8px">${esc(t('plannedConflicts'))} ${d.previewConflicts.map((x) => esc(fmtDate(x))).join(', ')}</p>` : ''}`;
@@ -918,7 +921,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     el('#ls-ent-cancel').onclick = () => resetEntForm();
     el('#ls-ent-save').onclick = async () => {
       try {
-        await put(`/employees/${id}/leave-settings/entitlements`, {
+        const entRes = await put(`/employees/${id}/leave-settings/entitlements`, {
           leaveTypeId: Number(el('#ls-ent-type').value),
           daysPerYear: Number(el('#ls-ent-days').value),
           accrualMode: el('#ls-ent-mode').value,
@@ -928,6 +931,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
           note: el('#ls-ent-note').value.trim(),
         });
         toast(t('save') + ' ✓');
+        if (entRes?.adjustments?.length) toast(`${t('entitlementAdjusted')} ${entRes.adjustments.map((a) => a.adjustment).join(', ')}`);
         refresh();
       } catch (err) { fail(err); }
     };
