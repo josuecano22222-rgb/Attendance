@@ -105,6 +105,7 @@ export async function pageEmployees(m, q) {
   </div>`;
   const rows = data.rows.map((e) => `<tr data-id="${e.id}">
       <td class="num" data-label="${esc(t('employeeId'))}"><a href="#/employees/${e.id}">${esc(e.employee_number)}</a></td>
+      <td data-label="${esc(t('title'))}">${e.title ? esc(e.title) : '<span class="muted">—</span>'}</td>
       <td class="emp-main" data-label="${esc(t('name'))}"><span class="emp-id">${avatarOf(e)}<span class="emp-id-text"><a class="emp-name" href="#/employees/${e.id}">${esc(empName(e))}</a>${e.email ? `<span class="emp-mail">${esc(e.email)}</span>` : ''}</span></span></td>
       <td data-label="${esc(t('department'))}">${esc(pick(e.department_en ?? '', e.department_ar))}</td>
       <td data-label="${esc(t('status'))}">${chip(e.status)}</td>
@@ -116,7 +117,7 @@ export async function pageEmployees(m, q) {
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
     `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
-    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th>${esc(t('title'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : all.total ? empty(t('noMatchingEmployees'), t('filteredEmptyHint'), `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
       : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`));
   const go = (patch = {}) => {
@@ -432,6 +433,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
     overview: `<div class="grid cols-2">
       <section class="card"><h2>${esc(t('personalInfo'))}</h2><div class="form-grid">${[
         [t('employeeId'), esc(e.employee_number)],
+        [t('title'), esc(e.title ?? '')],
         [t('fullName'), (e.full_name_ar || e.full_name) ? esc(e.full_name_ar || e.full_name) : ''],
         [t('maritalStatus'), e.marital_status ? esc(t(e.marital_status === 'Married' ? 'married' : 'single')) : ''],
         [t('email'), esc(e.email)],
@@ -482,8 +484,8 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
 
 export function ledgerTable(rows) {
   if (!rows.length) return empty(t('noData'));
-  return `<div class="table-wrap" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${esc(empLabel(r))}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
+  return `<div class="table-wrap" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('title'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
+  ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${r.title ? esc(r.title) : '<span class="muted">—</span>'}</td><td>${esc(empName(r))}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
   </tbody></table></div>`;
 }
 

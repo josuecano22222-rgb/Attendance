@@ -245,7 +245,7 @@ function openPalette() {
         let people = [];
         if (q) {
           const r = await get('/employees?' + new URLSearchParams({ q: $('#pq', ov).value.trim() }).toString());
-          people = r.rows.slice(0, 8).map((e) => ({ label: empName(e), href: `#/employees/${e.id}`, sub: e.employee_number }));
+          people = r.rows.slice(0, 8).map((e) => ({ label: e.title ? `${e.title} · ${empName(e)}` : empName(e), href: `#/employees/${e.id}`, sub: e.employee_number }));
         }
         items = [...pageHits, ...people];
         idx = 0;

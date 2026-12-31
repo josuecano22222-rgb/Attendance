@@ -332,6 +332,7 @@ describe('Title first, then the full name (Title is the primary identifier, ever
     assert.ok(core.includes('e.title'), 'the Title leads the shared label');
     const att = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'pages-attendance.js'), 'utf8');
     assert.ok(att.includes('sticky-col-name'), 'monthly sheet has its sticky identity column');
+    assert.ok(att.includes('sticky-col-title'), 'the Title is its own sticky column in the monthly sheet');
     assert.ok(!att.includes('sticky-col-cargo'), 'the old cargo column is gone');
   });
 });

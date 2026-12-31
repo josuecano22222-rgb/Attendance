@@ -109,10 +109,10 @@ describe('column-visibility panel: fixed three-column row grid', () => {
   test('employees table keeps the specified column order with ID and Name locked', () => {
     const page = pub('pages-people.js');
     const at = page.indexOf('emp-table');
-    const thBlock = page.slice(at, at + 700);
-    const keys = ['employeeId', 'name', 'department', 'status', 'maritalStatus', 'joiningDate', 'contactInfo'];
+    const thBlock = page.slice(at, at + 900);
+    const keys = ['employeeId', 'title', 'name', 'department', 'status', 'maritalStatus', 'joiningDate', 'contactInfo'];
     const idx = keys.map((k) => thBlock.indexOf(`t('${k}')`));
-    assert.ok(idx.every((v) => v >= 0), 'all seven headers present');
+    assert.ok(idx.every((v) => v >= 0), 'all eight headers present, Title as its own column after Employee ID');
     assert.ok(idx.every((v, i) => i === 0 || idx[i - 1] < v), 'columns in the specified order');
     assert.equal((thBlock.match(/data-lock/g) || []).length, 2, 'exactly Employee ID and Name are locked');
   });

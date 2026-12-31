@@ -383,6 +383,7 @@ input[type="checkbox"], input[type="radio"] { height: auto; }
 .combo .combo-chev { position: absolute; inset-inline-end: 10px; bottom: 10px; pointer-events: none; color: var(--muted); display: grid; place-items: center; }
 .combo .combo-input { padding-inline-end: 34px; }
 
-/* monthly sheet: one sticky identity column — Title (primary identifier) then full name */
-.sheet .sticky-col-name { position: sticky; inset-inline-start: 0; z-index: 3; background: var(--surface); min-width: 190px; }
-.sheet th.sticky-col-name { z-index: 5; background: var(--surface-2); }
+/* monthly sheet: two sticky identity columns — Title (primary identifier) first, then full name */
+.sheet .sticky-col-title { position: sticky; inset-inline-start: 0; z-index: 3; background: var(--surface); min-width: 110px; }
+.sheet .sticky-col-name { position: sticky; inset-inline-start: 110px; z-index: 3; background: var(--surface); min-width: 190px; }
+.sheet th.sticky-col-title, .sheet th.sticky-col-name { z-index: 5; background: var(--surface-2); }
