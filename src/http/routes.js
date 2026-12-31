@@ -3,7 +3,7 @@ import { getAllSettings, setSetting, resetDatabase } from '../services/common.js
 import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
-import { monthlySheet, dashboard } from '../services/reports.js';
+import { monthlySheet, dashboard, insights } from '../services/reports.js';
 import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
 import { createBackupBuffer, restoreBackup } from '../services/backup.js';
@@ -112,6 +112,7 @@ export function buildRoutes({ db, clock }) {
 
   // ---- dashboard ----
   add('GET', '/api/dashboard', () => dashboard(db, clock));
+  add('GET', '/api/reports/insights', () => insights(db, clock));
 
   // ---- employees ----
   add('GET', '/api/employees', (c) => peopleService.list(db, c.query));

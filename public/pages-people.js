@@ -1,44 +1,128 @@
 import { catalogue, attInfo } from './statuses.js';
-import { S, $, $$, t, esc, num, fmtDate, pick, empName, empLabel, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay, confirmAction, cappedNotice, crumbLink, sourceText, txText, activityText, fmtDateTime } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empName, empLabel, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, qs, ic, addDay, confirmAction, cappedNotice, crumbLink, sourceText, txText, activityText, fmtDateTime, sparkline, lineChart, donutChart, gaugeRing, stackedBars, chartLegend } from './core.js';
 
 // ---------- dashboard ----------
 export async function pageDashboard(m) {
-  const d = await get('/dashboard');
+  const [d, ins] = await Promise.all([get('/dashboard'), get('/reports/insights').catch(() => null)]);
   const c = d.cards;
-  const day = (s) => `#/attendance?from=${d.today}&to=${d.today}&status=${encodeURIComponent(s)}`;
-  const cards = [
-    ['presentToday', c.presentToday, `#/attendance?from=${d.today}&to=${d.today}&codes=P,L,TA,TC`, 'st-present'],
-    ['absentToday', c.absentToday, day('A'), 'st-absent'],
-    ['halfDayToday', c.halfDayToday, `#/attendance?from=${d.today}&to=${d.today}&codes=HA,HP`, 'st-half'],
-    ['onLeaveToday', c.onLeaveToday, `#/attendance?from=${d.today}&to=${d.today}&codes=LV`, 'st-leave'],
-    ['onLeaveThisMonth', c.onLeaveThisMonth, '#/leave', 'st-leave'],
-    ['unmarkedToday', c.unmarkedToday, `#/attendance-tool?date=${d.today}`, ''],
-    ['pendingLeaveRequests', c.pendingLeaveRequests, '#/leave', 'st-warn'],
-    ['lateToday', c.lateToday, `#/attendance?from=${d.today}&to=${d.today}&late=1`, ''],
-  ];
-  // Trend segments follow the status catalogue order and colours.
+  const k = ins?.kpis ?? {};
+  const setup = !S.meta.hasData ? `<div class="card" style="margin-bottom:14px"><h2>${esc(t('setupGuide'))}</h2>
+    <div class="checklist">${['setupStep1', 'setupStep2', 'setupStep4', 'setupStep5', 'setupStep6'].map((key) => `<label><input type="checkbox" disabled> ${esc(t(key))}</label>`).join('')}</div>
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="demo">${esc(t('loadDemo'))}</button><a class="btn" href="#/settings">${esc(t('settings'))}</a></div></div>` : '';
+
+  // ---- hero KPI cards ----
+  const pctPresent = k.activeEmployees ? Math.round((k.presentToday / k.activeEmployees) * 100) : 0;
+  const sparkCard = (labelKey, value, href, colorVar, icon, series, subHtml) => `<a class="card clickable kpi2" href="${href}" style="--c:${colorVar}">
+      <div class="k-top"><span class="k-lab">${esc(t(labelKey))}</span><span class="k-ic">${ic(icon)}</span></div>
+      <div class="k-val">${num(value)}</div>
+      ${series ? `<div class="k-spark">${sparkline(series, { color: colorVar })}</div>` : ''}
+      <div class="k-sub">${subHtml}</div></a>`;
+  const hero = `<div class="grid cards" style="margin-bottom:14px">
+    <a class="card clickable kpi2" href="#/attendance?from=${d.today}&to=${d.today}&codes=P,L,TA,TC" style="--c:var(--present)">
+      <div class="k-top"><div><div class="k-val">${num(c.presentToday)}</div><div class="k-lab">${esc(t('presentToday'))}</div></div>
+      ${gaugeRing(pctPresent, { color: 'var(--present)', label: t('presentToday') })}</div>
+      <div class="k-sub"><span>${esc(t('activeEmployees'))}: <b class="num">${num(k.activeEmployees ?? 0)}</b></span><span class="delta good">${esc(t('lateToday'))}: ${num(c.lateToday)}</span></div></a>
+    ${sparkCard('absentToday', c.absentToday, `#/attendance?from=${d.today}&to=${d.today}&status=A`, 'var(--absent)', 'ban', ins?.days14.map((r) => r.absent), `<span>${esc(t('unmarkedToday'))}: <b class="num">${num(c.unmarkedToday)}</b></span>`)}
+    ${sparkCard('onLeaveToday', c.onLeaveToday, `#/attendance?from=${d.today}&to=${d.today}&codes=LV`, 'var(--leave)', 'calendar-check', ins?.days14.map((r) => r.leave), `<span>${esc(t('onLeaveThisMonth'))}: <b class="num">${num(c.onLeaveThisMonth)}</b></span>`)}
+    ${sparkCard('pendingLeaveRequests', c.pendingLeaveRequests, '#/leave', 'var(--half)', 'file-plus', null, `<span>${esc(t('dashCompSub'))}: <b class="num">${num(k.compCreditsAvailable ?? 0)}</b></span><span>${esc(t('dashPlannedSub'))}: <b class="num">${num(k.plannedNext7 ?? 0)}</b></span>`)}
+  </div>`;
+
+  const band = `<div class="card metrics" role="group" aria-label="${esc(t('dashboard'))}">${[
+    ['clock-check', t('halfDayToday'), c.halfDayToday],
+    ['check', t('lateToday'), c.lateToday],
+    ['eye-off', t('unmarkedToday'), c.unmarkedToday],
+    ['calendar-check', t('onLeaveThisMonth'), c.onLeaveThisMonth],
+    ['refresh', t('dashCompSub'), k.compCreditsAvailable ?? 0],
+  ].map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>`;
+
+  // ---- fallback (insights unavailable): previous div-bar trend + by-type bars ----
   const order = catalogue().map((x) => x.code);
   const colors = Object.fromEntries(catalogue().map((x) => [x.code, x.color]));
-  const totalOf = (r) => order.reduce((s, k) => s + (r[k] ?? 0), 0);
-  const maxT = Math.max(1, ...d.trend.map(totalOf));
-  const bars = d.trend.map((r) => {
-    const segs = order.map((s) => {
-      const v = r[s] ?? 0;
-      return v ? `<div class="seg" title="${esc(statusText(s))}: ${v}" style="height:${(v / maxT) * 100}%;background:${colors[s]}"></div>` : '';
+  const totalOf = (r) => order.reduce((sum, key) => sum + (r[key] ?? 0), 0);
+  const fallback = () => {
+    const maxT = Math.max(1, ...d.trend.map(totalOf));
+    const bars = d.trend.map((r) => {
+      const segs = order.map((code) => {
+        const v = r[code] ?? 0;
+        return v ? `<div class="seg" title="${esc(statusText(code))}: ${v}" style="height:${(v / maxT) * 100}%;background:${colors[code]}"></div>` : '';
+      }).join('');
+      return `<a class="bar-col" href="#/attendance?from=${r.date}&to=${r.date}" aria-label="${esc(fmtDate(r.date))}"><div class="bar">${segs}</div><div class="bar-label">${esc(r.date.slice(8))}</div></a>`;
     }).join('');
-    return `<a class="bar-col" href="#/attendance?from=${r.date}&to=${r.date}" aria-label="${esc(fmtDate(r.date))}"><div class="bar">${segs}</div><div class="bar-label">${esc(r.date.slice(8))}</div></a>`;
-  }).join('');
-  const maxType = Math.max(1, ...d.byType.map((x) => x.n));
-  const setup = !S.meta.hasData ? `<div class="card" style="margin-bottom:14px"><h2>${esc(t('setupGuide'))}</h2>
-    <div class="checklist">${['setupStep1', 'setupStep2', 'setupStep4', 'setupStep5', 'setupStep6'].map((k) => `<label><input type="checkbox" disabled> ${esc(t(k))}</label>`).join('')}</div>
-    <div class="row" style="margin-top:12px"><button class="btn primary" id="demo">${esc(t('loadDemo'))}</button><a class="btn" href="#/settings">${esc(t('settings'))}</a></div></div>` : '';
-  m.innerHTML = head(t('dashboard'), `${S.settings.company_name ?? ''} · ${fmtDate(d.today)}`) + setup +
-    `<div class="grid cards" style="margin-bottom:14px">${cards.map(([k, v, href, cls]) => `<a class="card clickable kpi" href="${href}" style="color:inherit"><div class="label">${esc(t(k))}</div><div class="value ${cls}">${num(v)}</div></a>`).join('')}</div>
-    <div class="grid cols-2">
+    const maxType = Math.max(1, ...d.byType.map((x) => x.n));
+    return `<div class="grid cols-2">
       <div class="card"><h2>${esc(t('trend14'))}</h2><div class="bars">${d.trend.every((r) => totalOf(r) === 0) ? `<div class="muted" style="padding:8px 0">${esc(t('noData'))}</div>` : bars}</div>
-        <div class="legend">${order.map((s) => { const info = attInfo(s); return `<span title="${esc(info?.hint ?? '')}"><i style="background:${colors[s]}"></i><b>${esc(s)}</b> ${esc(S.lang === 'ar' ? (info?.ar ?? s) : (info?.en ?? s))}</span>`; }).join('')}</div></div>
+        <div class="legend">${order.map((code) => { const info = attInfo(code); return `<span title="${esc(info?.hint ?? '')}"><i style="background:${colors[code]}"></i><b>${esc(code)}</b> ${esc(S.lang === 'ar' ? (info?.ar ?? code) : (info?.en ?? code))}</span>`; }).join('')}</div></div>
       <div class="card"><h2>${esc(t('leaveByType'))}</h2>${d.byType.length ? d.byType.map((r) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(pick(r.name_en, r.name_ar))}</span><span class="num">${num(r.n)}</span></div><div class="hbar"><div style="width:${(r.n / maxType) * 100}%;background:${esc(r.color)}"></div></div></div>`).join('') : `<div class="muted">${esc(t('noData'))}</div>`}</div>
     </div>`;
+  };
+
+  // ---- infographic charts from /reports/insights ----
+  const charts = () => {
+    const catSeries = [
+      { key: 'present', color: 'var(--present)', label: t('catPresent') },
+      { key: 'absent', color: 'var(--absent)', label: t('catAbsent') },
+      { key: 'half', color: 'var(--half)', label: t('catHalfDay') },
+      { key: 'leave', color: 'var(--leave)', label: t('catOnLeave') },
+      { key: 'other', color: 'var(--neutral)', label: t('catOther') },
+    ];
+    const stackDays = ins.days14.map((r) => ({
+      label: r.date.slice(8), title: fmtDate(r.date), weekend: r.weekend,
+      values: { present: r.present, absent: r.absent, half: r.half, leave: r.leave, other: r.other },
+    }));
+    const trendCard = `<section class="card chart-card"><h2>${esc(t('trend14'))}</h2><p class="chart-sub">${esc(t('dashTrendSub'))}</p>
+      ${stackedBars(stackDays, catSeries)}
+      ${chartLegend(catSeries.map((x) => ({ ...x, value: ins.days14.reduce((sum, r) => sum + (r[x.key] ?? 0), 0) })))}</section>`;
+
+    const mixParts = order.map((code) => {
+      const s = code;
+      const info = attInfo(s);
+      return { code, value: ins.byCode30[code] ?? 0, color: info?.color ?? '#999', label: `${code} · ${S.lang === 'ar' ? (info?.ar ?? s) : (info?.en ?? s)}` };
+    }).filter((p) => p.value > 0);
+    const markedTotal = mixParts.reduce((sum, p) => sum + p.value, 0);
+    const mixLegend = mixParts.map((p) => {
+      const pct = markedTotal ? Math.round((p.value / markedTotal) * 100) : 0;
+      return `<div class="li"><i style="background:${esc(p.color)}"></i><span>${esc(p.label)}</span><span class="pct num">${pct}%</span><b class="num">${num(p.value)}</b></div>`;
+    }).join('');
+    const mixCard = `<section class="card chart-card"><h2>${esc(t('dashMixTitle'))}</h2><p class="chart-sub">${esc(t('dashMarkedDays'))}: ${num(markedTotal)}</p>
+      <div class="donut-flex">${donutChart(mixParts, { centerTop: num(markedTotal), centerBottom: t('dashMarkedDays') })}<div class="chart-legend scroll-y scroll-sm" style="padding-inline-end:4px">${mixLegend || `<span class="muted">${esc(t('noData'))}</span>`}</div></div></section>`;
+
+    const trendPts = ins.trend12w.map((w) => ({
+      label: w.start.slice(5),
+      title: `${fmtDate(w.start)} — ${t('catAbsent')}: ${w.absent}/${w.expected}`,
+      v: w.rate,
+    }));
+    const absTrendCard = `<section class="card chart-card"><h2>${esc(t('dashAbsTrendTitle'))}</h2><p class="chart-sub">${esc(t('dashAbsTrendSub'))}</p>
+      ${lineChart(trendPts, { color: 'var(--absent)', fmt: (v) => `${Math.round(v)}%` })}</section>`;
+
+    const deptCard = `<section class="card chart-card"><h2>${esc(t('dashDeptTitle'))}</h2><p class="chart-sub">${esc(t('dashDeptSub'))}</p>
+      ${ins.deptRates.length ? `<div class="scroll-y scroll-sm" style="padding-inline-end:4px">${ins.deptRates.map((r) => {
+        const col = r.rate == null ? 'var(--neutral)' : r.rate >= 90 ? 'var(--present)' : r.rate >= 70 ? 'var(--half)' : 'var(--absent)';
+        return `<div style="margin-bottom:11px"><div class="row" style="justify-content:space-between"><span>${esc(pick(r.name_en, r.name_ar))} <span class="muted small">(${num(r.employees)})</span></span><span class="num" style="color:${col};font-weight:700">${r.rate == null ? '—' : `${num(r.rate)}%`}</span></div>
+        <div class="hbar hbar-lg" title="${esc(t('catPresent'))}: ${num(r.present)} · ${esc(t('catAbsent'))}: ${num(r.absent)}"><div style="width:${r.rate ?? 0}%;background:${col}"></div></div>
+        <div class="muted small">${esc(t('catPresent'))} ${num(r.present)} · ${esc(t('catAbsent'))} ${num(r.absent)}</div></div>`;
+      }).join('')}</div>` : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+
+    const shownTypes = ins.leaveTypes.filter((x) => x.granted > 0 || x.used > 0 || x.pending > 0);
+    const maxGranted = Math.max(1, ...shownTypes.map((x) => x.granted));
+    const leaveTypesCard = `<section class="card chart-card"><h2>${esc(t('dashLeaveTypesTitle'))}</h2><p class="chart-sub">${esc(t('dashLeaveTypesSub'))}</p>
+      ${shownTypes.length ? shownTypes.map((r) => `<div style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><span><span class="swatch" style="background:${esc(r.color)}"></span>${esc(pick(r.name_en, r.name_ar))}</span>
+        <span class="num muted small">${esc(t('used'))} <b style="color:var(--ink)">${num(r.used)}</b> / ${num(r.granted)} ${esc(t('days'))}${r.pending ? ` · <span class="delta flat">${num(r.pending)} ${esc(t('pending'))}</span>` : ''}</span></div>
+        <div class="hbar-dual" title="${esc(t('used'))}: ${num(r.used)} / ${num(r.granted)}"><div class="hd-used" style="width:${(r.used / maxGranted) * 100}%;background:${esc(r.color)}"></div></div></div>`).join('') : `<div class="muted">${esc(t('noData'))}</div>`}</section>`;
+
+    const maxAbs = Math.max(1, ...ins.topAbsence.map((x) => x.days));
+    const topCard = `<section class="card chart-card"><h2>${esc(t('dashTopAbsence'))}</h2><p class="chart-sub">${esc(t('dashAbsTrendSub'))}</p>
+      ${ins.topAbsence.length ? `<div class="mini-list">${ins.topAbsence.map((x) => `<a class="mini-row" href="#/employees/${x.id}" style="color:inherit">
+        <span class="mr-main"><span class="mr-name">${x.title ? `${esc(x.title)} · ` : ''}${esc(x.name)}</span><div class="mr-sub">${esc(x.employeeNumber)}</div></span>
+        <span class="hbar" style="width:84px;flex:none"><div style="width:${(x.days / maxAbs) * 100}%;background:var(--absent)"></div></span>
+        <span class="mr-val" style="color:var(--absent)">${num(x.days)}</span></a>`).join('')}</div>` : `<p class="muted">${esc(t('dashNoAbsence'))}</p>`}</section>`;
+
+    return `
+    <div class="dash-grid">${trendCard}${mixCard}</div>
+    <div class="dash-grid">${absTrendCard}${deptCard}</div>
+    <div class="dash-grid">${leaveTypesCard}${topCard}</div>`;
+  };
+
+  m.innerHTML = head(t('dashboard'), `${S.settings.company_name ?? ''} · ${fmtDate(d.today)}`) + setup + hero + band + (ins ? charts() : fallback());
   $('#demo')?.addEventListener('click', async () => { try { await post('/demo'); toast(t('hasDemo')); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } });
 }
 
@@ -117,7 +201,7 @@ export async function pageEmployees(m, q) {
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
     `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
-    (data.rows.length ? `<div class="table-wrap" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th>${esc(t('title'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (data.rows.length ? `<div class="table-wrap freeze-1 scroll-lg" data-api="/employees" data-tt-nosearch data-tt-noexport><table class="emp-table"><thead><tr><th data-lock>${esc(t('employeeId'))}</th><th>${esc(t('title'))}</th><th data-lock>${esc(t('name'))}</th><th>${esc(t('department'))}</th><th>${esc(t('status'))}</th><th>${esc(t('maritalStatus'))}</th><th>${esc(t('joiningDate'))}</th><th>${esc(t('contactInfo'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : all.total ? empty(t('noMatchingEmployees'), t('filteredEmptyHint'), `<div class="cta"><button class="btn" id="freset2">${ic('refresh')} ${esc(t('resetFilters'))}</button></div>`)
       : empty(t('noEmployees'), t('noEmployeesHint'), `<div class="cta"><button class="btn primary" id="new-emp2">${ic('plus')} ${esc(t('newEmployee'))}</button>${!S.meta.hasData ? ` <button class="btn" id="demo2">${esc(t('loadDemo'))}</button>` : ''}</div>`));
   const go = (patch = {}) => {
@@ -1037,7 +1121,7 @@ export async function pageEmployeeProfile(m, id, tab = 'overview') {
 
 export function ledgerTable(rows) {
   if (!rows.length) return empty(t('noData'));
-  return `<div class="table-wrap" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('title'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
+  return `<div class="table-wrap scroll-md" data-tt-actions><table><thead><tr><th>${esc(t('posted'))}</th><th>${esc(t('title'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('txType'))}</th><th>${esc(t('from'))}</th><th>${esc(t('to'))}</th><th>${esc(t('days'))}</th><th>${esc(t('runningBalance'))}</th></tr></thead><tbody>
   ${rows.map((r) => `<tr><td class="num">${fmtDate(String(r.created_at).slice(0, 10))}</td><td>${r.title ? esc(r.title) : '<span class="muted">—</span>'}</td><td>${esc(empName(r))}</td><td>${esc(pick(r.type_en, r.type_ar))}</td><td>${esc(txText(r.transaction_type))}</td><td class="num">${fmtDate(r.from_date)}</td><td class="num">${fmtDate(r.to_date)}</td><td class="num" style="color:${r.leaves < 0 ? 'var(--absent)' : 'var(--present)'}">${r.leaves > 0 ? '+' : ''}${num(r.leaves)}</td><td class="num"><strong>${num(r.running_balance)}</strong></td></tr>`).join('')}
   </tbody></table></div>`;
 }
