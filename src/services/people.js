@@ -36,7 +36,7 @@ export function employeeLabel(e) {
   return title && name && name !== title ? `${title} \u00b7 ${name}` : (name || title);
 }
 
-function validateEmployee(db, raw, selfId = null) {
+export function validateEmployee(db, raw, selfId = null) {
   const v = {
     employeeNumber: text(raw.employeeNumber, 40),
     title: text(raw.title, 20),
@@ -76,7 +76,7 @@ function searchKey(v, number) {
 }
 
 /** Maps a stored employee row back to the camelCase input shape used by validate/update. */
-function employeeToRaw(e) {
+export function employeeToRaw(e) {
   return {
     employeeNumber: e.employee_number, title: e.title, firstName: e.first_name, middleName: e.middle_name,
     lastName: e.last_name, familyName: e.family_name, fullNameAr: e.full_name_ar,

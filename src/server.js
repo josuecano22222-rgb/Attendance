@@ -93,7 +93,7 @@ export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT,
       guardRequest(req, attendanceToken, allowed);
       if (url.pathname.startsWith('/api/')) {
         if (req.method === 'GET') setTokenCookie(res, attendanceToken);
-        const body = await readBody(req, url.pathname === '/api/settings/restore' ? 25_000_000 : 1_000_000);
+        const body = await readBody(req, url.pathname === '/api/settings/restore' ? 25_000_000 : url.pathname.startsWith('/api/import/') ? 15_000_000 : 1_000_000);
         const query = Object.fromEntries(url.searchParams.entries());
         const result = await dispatch(routes, req.method, url.pathname, query, body);
         if (result === undefined) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } });

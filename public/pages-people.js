@@ -112,7 +112,7 @@ export async function pageEmployees(m, q) {
       <td class="num" data-label="${esc(t('joiningDate'))}">${fmtDate(e.joining_date)}</td>
       <td data-label="${esc(t('contactInfo'))}">${e.phone ? esc(e.phone) : (e.email ? esc(e.email) : '<span class="muted">—</span>')}${e.phone && e.email ? `<div class="muted small">${esc(e.email)}</div>` : ''}</td>
     </tr>`).join('');
-  m.innerHTML = head(t('employees'), crumbLink(t('organization'), '#/employees'), `${exportLink('employees', f)}<button class="btn primary" id="new-emp">${ic('user-plus')} ${esc(t('newEmployee'))}</button>`, t('employeesSubtitle')) +
+  m.innerHTML = head(t('employees'), crumbLink(t('organization'), '#/employees'), `<button class="btn" id="imp-emp">${ic('upload')} ${esc(t('importData'))}</button>${exportLink('employees', f)}<button class="btn primary" id="new-emp">${ic('user-plus')} ${esc(t('newEmployee'))}</button>`, t('employeesSubtitle')) +
     `<div class="card metrics" role="group" aria-label="${esc(t('employees'))}">${metrics.map(([icon, label, v]) => `<div class="metric"><span class="m-ic">${ic(icon)}</span><div class="m-val">${num(v)}</div><div class="m-lab">${esc(label)}</div></div>`).join('')}</div>` +
     tools +
     `<div class="muted small" style="margin:0 2px 8px" aria-live="polite">${num(data.total)} ${esc(t('employees').toLowerCase())}${anyActive ? ` · ${esc(t('filteredFrom'))} ${num(all.total)}` : ''}</div>${data.total > data.rows.length ? cappedNotice(data.rows.length) : ''}` +
@@ -141,6 +141,7 @@ export async function pageEmployees(m, q) {
   $('#freset2')?.addEventListener('click', () => { location.hash = '#/employees'; });
   $$('[data-clear]', m).forEach((b) => b.addEventListener('click', () => go({ [b.dataset.clear]: b.dataset.clear === 'status' ? 'all' : '' })));
   $('#new-emp').onclick = () => employeeForm();
+  $('#imp-emp').onclick = () => importDialog('employees');
   $('#new-emp2')?.addEventListener('click', () => employeeForm());
   $('#demo2')?.addEventListener('click', async () => { try { await post('/demo'); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } });
 }
@@ -276,6 +277,140 @@ export function employeeForm(emp = null) {
   });
 }
 
+// ---------- advanced import (file -> mapping -> preview -> commit) ----------
+const IMPORT_FIELDS = {
+  employees: [
+    ['employeeNumber', 'employeeId', 0], ['title', 'title', 0], ['firstName', 'firstName', 1],
+    ['middleName', 'middleName', 0], ['lastName', 'lastName', 0], ['familyName', 'familyName', 0],
+    ['fullNameAr', 'fullNameAr', 0], ['maritalStatus', 'maritalStatus', 0], ['status', 'status', 0],
+    ['department', 'department', 0], ['reportsTo', 'reportsTo', 0], ['leaveApprover', 'leaveApprover', 0],
+    ['joiningDate', 'joiningDate', 1], ['relievingDate', 'relievingDate', 0], ['email', 'email', 0],
+    ['phone', 'phone', 0], ['deviceId', 'deviceId', 0],
+  ],
+  departments: [
+    ['nameEn', 'nameEn', 1], ['nameAr', 'nameAr', 0], ['parent', 'parentDepartment', 0], ['head', 'headOfDepartment', 0],
+  ],
+};
+
+export function importDialog(dataset) {
+  const fields = IMPORT_FIELDS[dataset];
+  let parsed = null;
+  const optsHtml = dataset === 'employees'
+    ? `<label class="check"><input type="checkbox" id="imp-opt-dept" checked> ${esc(t('createMissingDepartments'))}</label>
+       <label class="check"><input type="checkbox" id="imp-opt-update"> ${esc(t('updateExistingEmployees'))}</label>`
+    : '';
+  const html = `<p class="muted small" style="margin-top:0">${esc(t('importFileHint'))}</p>
+    <div class="row" style="justify-content:flex-start">
+      <label class="btn" for="imp-file">${ic('upload')} ${esc(t('chooseFile'))}</label>
+      <a class="btn ghost" href="/api/import/${dataset}/template" download>${ic('download')} ${esc(t('downloadTemplate'))}</a>
+      <span class="muted small" id="imp-fname"></span>
+    </div>
+    <input type="file" id="imp-file" accept=".csv,.xlsx" hidden>
+    <div id="imp-map" hidden>
+      <h3 style="margin:16px 0 8px">${esc(t('columnMapping'))}</h3>
+      <div class="form-grid">${fields.map(([key, labelKey, required]) => field(t(labelKey), `<select name="map_${key}"></select>`, !!required)).join('')}</div>
+      ${optsHtml}
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn primary" id="imp-preview">${esc(t('previewImport'))}</button></div>
+    </div>
+    <div id="imp-result" hidden></div>
+    <div id="imp-done" hidden></div>`;
+  modal(dataset === 'employees' ? t('importEmployees') : t('importDepartments'), html, {
+    wide: true,
+    onMount: (ov, close) => {
+      const collect = () => {
+        const mapping = {};
+        for (const [key] of fields) {
+          const sel = $(`select[name="map_${key}"]`, ov);
+          mapping[key] = sel && sel.value !== '' ? Number(sel.value) : null;
+        }
+        return {
+          headers: parsed.headers, rows: parsed.rows, mapping,
+          options: {
+            createDepartments: !!$('#imp-opt-dept', ov)?.checked,
+            updateExisting: !!$('#imp-opt-update', ov)?.checked,
+          },
+        };
+      };
+      const renderMap = () => {
+        const headerRows = parsed.headers.map((h, i) => ({ i, h: h || `#${i + 1}` }));
+        for (const [key] of fields) {
+          const sel = $(`select[name="map_${key}"]`, ov);
+          const suggested = parsed.suggestedMapping?.[key];
+          sel.innerHTML = opts(headerRows, 'i', (r) => r.h, suggested == null ? '' : String(suggested), t('ignoreColumn'));
+        }
+        $('#imp-map', ov).hidden = false;
+        $('#imp-result', ov).hidden = true;
+        $('#imp-done', ov).hidden = true;
+      };
+      const stChip = {
+        ready: ['st-ok', 'impReady'], update: ['st-warn', 'impUpdate'],
+        duplicate: ['st-neutral', 'impDuplicate'], error: ['st-err', 'impError'],
+      };
+      const renderPreview = (prev) => {
+        const s = prev.summary;
+        const canImport = s.ready + s.update > 0;
+        const cap = 200;
+        const shown = prev.rows.slice(0, cap);
+        const box = $('#imp-result', ov);
+        box.innerHTML = `<h3 style="margin:16px 0 8px">${esc(t('previewImport'))}</h3>
+          <div class="row">
+            <span class="chip st-ok">${esc(t('rowsReady'))}: <strong>${num(s.ready)}</strong></span>
+            ${s.update ? `<span class="chip st-warn">${esc(t('rowsToUpdate'))}: <strong>${num(s.update)}</strong></span>` : ''}
+            ${s.duplicate ? `<span class="chip st-neutral">${esc(t('rowsDuplicate'))}: <strong>${num(s.duplicate)}</strong></span>` : ''}
+            ${s.error ? `<span class="chip st-err">${esc(t('rowsWithErrors'))}: <strong>${num(s.error)}</strong></span>` : ''}
+            ${s.departmentsToCreate?.length ? `<span class="chip st-warn">${esc(t('departmentsCreated'))}: ${s.departmentsToCreate.map(esc).join(', ')}</span>` : ''}
+          </div>
+          <div class="table-wrap" style="max-height:340px;margin-top:10px"><table><thead><tr><th>#</th><th>${esc(t('name'))}</th><th>${esc(t('status'))}</th><th></th></tr></thead><tbody>
+          ${shown.map((r) => { const [cls, lk] = stChip[r.status]; const detail = [...(r.errors ?? []), ...(r.warnings ?? [])].join('; '); return `<tr><td class="num">${r.row}</td><td>${esc([r.employeeNumber, r.label].filter(Boolean).join(' · ') || r.label)}</td><td><span class="chip ${cls}">${esc(t(lk))}</span></td><td class="small">${esc(detail)}</td></tr>`; }).join('')}
+          </tbody></table></div>
+          ${prev.rows.length > cap ? `<p class="muted small">${esc(t('showingRowsOf').replace('{n}', String(cap)).replace('{total}', num(prev.rows.length)))}</p>` : ''}
+          <div class="row" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn primary" id="imp-commit" ${canImport ? '' : 'disabled'}>${esc(t('doImport'))} (${num(s.ready + s.update)})</button></div>`;
+        box.hidden = false;
+        $('#imp-commit', ov)?.addEventListener('click', async () => {
+          try {
+            const res = await post(`/import/${dataset}/commit`, collect());
+            const problems = [...(res.failed ?? []), ...(res.linkFailed ?? [])];
+            $('#imp-done', ov).innerHTML = `<h3 style="margin:16px 0 8px">${esc(t('importDone'))}</h3>
+              <div class="row">
+                <span class="chip st-ok">${esc(t('importCreated'))}: <strong>${num(res.created?.length ?? 0)}</strong></span>
+                ${res.updated?.length ? `<span class="chip st-warn">${esc(t('importUpdated'))}: <strong>${num(res.updated.length)}</strong></span>` : ''}
+                ${res.skipped?.length ? `<span class="chip st-neutral">${esc(t('importSkipped'))}: <strong>${num(res.skipped.length)}</strong></span>` : ''}
+                ${problems.length ? `<span class="chip st-err">${esc(t('importFailed'))}: <strong>${num(problems.length)}</strong></span>` : ''}
+                ${res.departmentsCreated?.length ? `<span class="chip st-ok">${esc(t('departmentsCreated'))}: ${res.departmentsCreated.map(esc).join(', ')}</span>` : ''}
+                ${res.linked ? `<span class="chip st-ok">${esc(t('managersLinked'))}: <strong>${num(res.linked)}</strong></span>` : ''}
+              </div>
+              ${problems.length ? `<ul class="small">${problems.slice(0, 50).map((f) => `<li>${esc(f.label ?? ('#' + f.row))} — ${esc(f.error)}</li>`).join('')}</ul>` : ''}
+              <div class="row" style="justify-content:flex-end;margin-top:12px"><button type="button" class="btn" data-close-link>${esc(t('close'))}</button></div>`;
+            $('#imp-done', ov).hidden = false;
+            $('[data-close-link]', ov).onclick = () => close(true);
+            S.meta = await get('/meta');
+            refresh();
+            toast(t('importDone') + ' ✓');
+          } catch (err) { fail(err); }
+        });
+      };
+      $('#imp-file', ov).addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        $('#imp-fname', ov).textContent = file.name;
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          parsed = await post('/import/parse', { dataBase64: btoa(bin), fileName: file.name, dataset });
+          renderMap();
+        } catch (err) { fail(err); }
+      });
+      $('#imp-preview', ov).addEventListener('click', async () => {
+        try {
+          const prev = await post(`/import/${dataset}/preview`, collect());
+          renderPreview(prev);
+        } catch (err) { fail(err); }
+      });
+    },
+  });
+}
+
 // ---------- employee profile ----------
 export async function pageEmployeeProfile(m, id, tab = 'overview') {
   const p = await get(`/employees/${id}/profile`);
@@ -355,7 +490,8 @@ export function ledgerTable(rows) {
 // ---------- organisation ----------
 export async function pageDepartments(m) {
   const deps = S.meta.departments;
-  m.innerHTML = head(t('departments'), crumbLink(t('organization'), '#/employees')) +
+  const _imp = () => importDialog('departments');
+  m.innerHTML = head(t('departments'), crumbLink(t('organization'), '#/employees'), `<button class="btn" id="imp-dept">${ic('upload')} ${esc(t('importData'))}</button>`) +
     `<div class="grid cols-2"><section class="card"><h2>${esc(t('departments'))}</h2>${deps.length ? `<div class="table-wrap" style="border:none" data-api="/departments"><table><thead><tr><th>${esc(t('nameEn'))}</th><th>${esc(t('nameAr'))}</th><th>${esc(t('parentDepartment'))}</th><th>${esc(t('headOfDepartment'))}</th><th></th></tr></thead><tbody>${deps.map((d) => `<tr data-id="${d.id}"><td>${d.is_group ? '<strong>' : ''}${esc(d.name_en)}${d.is_group ? '</strong>' : ''}</td><td dir="rtl">${esc(d.name_ar)}</td><td>${esc(d.parent_en ?? '')}</td><td>${esc(d.head_name ?? '')}</td><td class="actions"><button class="btn sm" data-de="${d.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-dd="${d.id}">${esc(t('delete'))}</button></td></tr>`).join('')}</tbody></table></div>` : empty(t('noData'))}</section>
     <form class="card form-grid" id="df" style="align-content:start">
       ${field(t('nameEn'), `<input name="nameEn" required>`, true)}
@@ -364,6 +500,7 @@ export async function pageDepartments(m) {
       ${field(t('headOfDepartment'), `<select name="headEmployeeId">${opts(S.meta.employees, 'id', (r) => empLabel(r), '', '—')}</select>`)}
       <label class="check"><input type="checkbox" name="isGroup"> ${esc(t('isGroup'))}</label>
       <div style="grid-column:1/-1"><button class="btn primary" type="submit">${esc(t('create'))}</button></div></form></div>`;
+  $('#imp-dept').onclick = _imp;
   $('#df').onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(e.target);

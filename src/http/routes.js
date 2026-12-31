@@ -7,6 +7,7 @@ import { monthlySheet, dashboard } from '../services/reports.js';
 import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
 import { createBackupBuffer, restoreBackup } from '../services/backup.js';
+import { parseImportFile, previewEmployees, commitEmployees, previewDepartments, commitDepartments, importTemplate } from '../services/import.js';
 import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
@@ -127,6 +128,18 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/departments', (c) => peopleService.createDepartment(db, c.body));
   add('PUT', '/api/departments/:id', (c) => peopleService.updateDepartment(db, c.params.id, c.body));
   add('DELETE', '/api/departments/:id', (c) => peopleService.removeDepartment(db, c.params.id));
+
+  // ---- advanced import (CSV/XLSX upload -> mapping -> preview -> commit) ----
+  add('POST', '/api/import/parse', async (c) => parseImportFile(
+    Buffer.from(String(c.body?.dataBase64 ?? '').replace(/\s/g, ''), 'base64'),
+    String(c.body?.fileName ?? ''),
+    String(c.body?.dataset ?? ''),
+  ));
+  add('GET', '/api/import/:dataset/template', (c) => importTemplate(c.params.dataset, clock.today()));
+  add('POST', '/api/import/employees/preview', (c) => previewEmployees(db, c.body));
+  add('POST', '/api/import/employees/commit', (c) => commitEmployees(db, c.body));
+  add('POST', '/api/import/departments/preview', (c) => previewDepartments(db, c.body));
+  add('POST', '/api/import/departments/commit', (c) => commitDepartments(db, c.body));
 
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
