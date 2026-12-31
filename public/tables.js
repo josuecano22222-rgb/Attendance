@@ -178,7 +178,7 @@ class TableTool {
     pager.querySelector('[data-tt="next"]').addEventListener('click', () => { this.state.page += 1; this.render(); });
     // sort on header click or Enter
     headRow.addEventListener('click', (e) => { const th = e.target.closest('th.tt-sort'); if (th) this.sortBy(Number(th.dataset.col)); });
-    headRow.addEventListener('keydown', (e) => { const th = e.target.closest?.('th.tt-sort'); if (th && e.key === 'Enter') this.sortBy(Number(th.dataset.col)); });
+    headRow.addEventListener('keydown', (e) => { const th = e.target.closest?.('th.tt-sort'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.sortBy(Number(th.dataset.col)); } });
     // header select-all: every row that matches the filter, across pages
     headRow.querySelector('.tt-all')?.addEventListener('change', (e) => {
       this.visibleRows().forEach((tr) => {
@@ -223,6 +223,10 @@ class TableTool {
     else if (s.dir === 1) this.state.sort = { col, dir: -1 };
     else this.state.sort = null;
     this.state.page = 0;
+    this.wrap.querySelectorAll('th.tt-sort').forEach((th) => {
+      if (this.state.sort && Number(th.dataset.col) === this.state.sort.col) th.setAttribute('aria-sort', this.state.sort.dir === 1 ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    });
     this.render();
   }
 

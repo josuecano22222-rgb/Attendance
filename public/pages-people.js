@@ -36,7 +36,7 @@ export async function pageDashboard(m) {
     `<div class="grid cards" style="margin-bottom:14px">${cards.map(([k, v, href, cls]) => `<a class="card clickable kpi" href="${href}" style="color:inherit"><div class="label">${esc(t(k))}</div><div class="value ${cls}">${num(v)}</div></a>`).join('')}</div>
     <div class="grid cols-2">
       <div class="card"><h2>${esc(t('trend14'))}</h2><div class="bars">${d.trend.every((r) => totalOf(r) === 0) ? `<div class="muted" style="padding:8px 0">${esc(t('noData'))}</div>` : bars}</div>
-        <div class="legend">${order.map((s) => `<span title="${esc(attInfo(s)?.hint ?? '')}"><i style="background:${colors[s]}"></i><b>${esc(s)}</b> ${esc(statusText(s))}</span>`).join('')}</div></div>
+        <div class="legend">${order.map((s) => { const info = attInfo(s); return `<span title="${esc(info?.hint ?? '')}"><i style="background:${colors[s]}"></i><b>${esc(s)}</b> ${esc(S.lang === 'ar' ? (info?.ar ?? s) : (info?.en ?? s))}</span>`; }).join('')}</div></div>
       <div class="card"><h2>${esc(t('leaveByType'))}</h2>${d.byType.length ? d.byType.map((r) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(pick(r.name_en, r.name_ar))}</span><span class="num">${num(r.n)}</span></div><div class="hbar"><div style="width:${(r.n / maxType) * 100}%;background:${esc(r.color)}"></div></div></div>`).join('') : `<div class="muted">${esc(t('noData'))}</div>`}</div>
     </div>`;
   $('#demo')?.addEventListener('click', async () => { try { await post('/demo'); toast(t('hasDemo')); S.meta = await get('/meta'); refresh(); } catch (e) { fail(e); } });

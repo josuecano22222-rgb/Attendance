@@ -1,4 +1,7 @@
 import { describe, test } from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { setup } from './helpers.js';
@@ -264,5 +267,40 @@ describe('D18: Arabic text is shaped before PDF drawing', () => {
     });
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
     assert.ok(pdf.length > 5000);
+  });
+});
+
+describe('audit UI invariants (static checks for the browser-observed defects)', () => {
+  const pub = (f) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', f), 'utf8');
+  test('D08/D07/D24: stylesheet carries the hidden rule, bar layout and compliant tokens', () => {
+    const css = pub('styles.css');
+    assert.ok(css.includes('[hidden] { display: none !important; }'), 'hidden attribute always wins');
+    assert.ok(css.includes('.bar-col'), 'dashboard bar columns are laid out');
+    assert.ok(css.includes('--accent: #7aa7ff'), 'dark accent reaches 4.5:1');
+    assert.ok(css.includes('--absent: #b91c1c'), 'light absent reaches 4.5:1');
+  });
+  test('D23: no native confirm() calls remain in page code', () => {
+    for (const f of ['pages-leave.js', 'pages-people.js', 'pages-attendance.js', 'tables.js', 'app.js']) {
+      assert.ok(!/(?<![\w.])confirm\s*\(/.test(pub(f)), `${f} uses the styled confirmAction`);
+    }
+  });
+  test('D09/D41: table tool yields to page actions and gates selection on a bulk API', () => {
+    const tables = pub('tables.js');
+    assert.ok(tables.includes('this.pageActions'), 'page-declared actions detected');
+    assert.ok(tables.includes('this.hasSelection = !!this.api'), 'selection only where a bulk action exists');
+  });
+  test('D12/D13: required leave-type select; assignment period must be confirmed', () => {
+    const leave = pub('pages-leave.js');
+    assert.ok(leave.includes('<select name="leaveTypeId" id="lt" required>'), 'required leave-type select');
+    assert.ok(leave.includes('confirmPeriod'), 'period confirmation gates assignment');
+  });
+  test('D20: dashboard legend shows the code once plus the localised name only', () => {
+    const people = pub('pages-people.js');
+    assert.ok(!people.includes('<b>${esc(s)}</b> ${esc(statusText(s))}'), 'code is not repeated via statusText');
+    assert.ok(people.includes("S.lang === 'ar' ? (info?.ar ?? s) : (info?.en ?? s)"), 'legend name follows the UI language');
+  });
+  test('D38/D16: tooltip stays hidden after click; modal traps focus', () => {
+    assert.ok(pub('icons.js').includes('tipSuppressUntil'), 'post-click tooltip suppression');
+    assert.ok(pub('core.js').includes('focusables'), 'modal focus trap present');
   });
 });
