@@ -17,7 +17,9 @@ export function migrate(db) {
   for (let i = current; i < MIGRATIONS.length; i++) {
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec(MIGRATIONS[i]);
+      const migration = MIGRATIONS[i];
+      if (typeof migration === 'function') migration(db);
+      else db.exec(migration);
       db.exec(`PRAGMA user_version = ${i + 1}`);
       db.exec('COMMIT');
     } catch (e) {

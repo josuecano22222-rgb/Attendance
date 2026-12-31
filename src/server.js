@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createContext } from './app.js';
 import { buildRoutes, dispatch } from './http/routes.js';
@@ -9,20 +10,97 @@ import { AppError } from './core/errors.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
+const TOKEN_COOKIE = 'attendance_token';
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT, 'data', 'attendance.sqlite') } = {}) {
+/**
+ * Local-API guard (audit D01): only expected Host values are served, a foreign
+ * Origin is rejected, writes must be application/json and carry the per-launch
+ * token (issued as a readable cookie on the app page / meta response, echoed by
+ * the UI as X-Attendance-Token). This stops other web pages — and DNS-rebinding
+ * hosts — from calling privileged endpoints such as the database erase.
+ */
+function allowedHostnames(extra = []) {
+  const fromEnv = String(process.env.ATTEND_ALLOWED_HOSTS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return new Set(['localhost', '127.0.0.1', '::1', 'localhost.localdomain', ...fromEnv, ...extra.map((s) => String(s).toLowerCase())]);
+}
+
+function isAllowedHost(hostname, allowed) {
+  const h = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (allowed.has(h)) return true;
+  if (h.endsWith('.e2b.app')) return true; // Arena preview proxy host
+  for (const pat of allowed) {
+    if (pat.startsWith('*.') && h.endsWith(pat.slice(1))) return true;
+  }
+  return false;
+}
+
+function cookieValue(req, name) {
+  const raw = req.headers.cookie ?? '';
+  for (const part of raw.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
+function guardRequest(req, token, allowed) {
+  const hostHeader = req.headers.host ?? '';
+  let hostname = '';
+  try { hostname = new URL(`http://${hostHeader}`).hostname; } catch { hostname = ''; }
+  if (!isAllowedHost(hostname, allowed)) {
+    throw new AppError('FORBIDDEN', 'Unrecognized host', 403);
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    if (origin === 'null') throw new AppError('FORBIDDEN', 'Foreign origin', 403);
+    let originHost = '';
+    try { originHost = new URL(origin).host; } catch { originHost = ''; }
+    if (!originHost || originHost.toLowerCase() !== String(hostHeader).toLowerCase()) {
+      throw new AppError('FORBIDDEN', 'Foreign origin', 403);
+    }
+  }
+  if (WRITE_METHODS.has(req.method)) {
+    const presented = req.headers['x-attendance-token'] ?? cookieValue(req, TOKEN_COOKIE);
+    if (!presented || presented !== token) {
+      throw new AppError('FORBIDDEN', 'Missing or invalid security token', 403);
+    }
+    if (req.method !== 'DELETE') {
+      const ct = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (ct !== 'application/json') {
+        throw new AppError('FORBIDDEN', 'Request writes require application/json', 403);
+      }
+    }
+  }
+}
+
+function setTokenCookie(res, token) {
+  res.setHeader('Set-Cookie', `${TOKEN_COOKIE}=${token}; Path=/; SameSite=Strict; Max-Age=86400`);
+}
+
+export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT, 'data', 'attendance.sqlite'), allowedHosts = [] } = {}) {
   const ctx = createContext(dbFile);
   const routes = buildRoutes(ctx);
   const publicDir = path.join(ROOT, 'public');
+  const attendanceToken = randomBytes(32).toString('hex');
+  ctx.attendanceToken = attendanceToken;
+  const allowed = allowedHostnames(allowedHosts);
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
+      guardRequest(req, attendanceToken, allowed);
       if (url.pathname.startsWith('/api/')) {
-        const body = await readBody(req);
+        if (req.method === 'GET') setTokenCookie(res, attendanceToken);
+        const body = await readBody(req, url.pathname === '/api/settings/restore' ? 25_000_000 : url.pathname.startsWith('/api/import/') ? 15_000_000 : 1_000_000);
         const query = Object.fromEntries(url.searchParams.entries());
-        const result = dispatch(routes, req.method, url.pathname, query, body);
+        const result = await dispatch(routes, req.method, url.pathname, query, body);
         if (result === undefined) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } });
+        if (result && result.file) {
+          res.writeHead(200, { 'Content-Type': result.contentType, 'Content-Disposition': `attachment; filename="${result.filename}"` });
+          return res.end(result.body);
+        }
         if (result && result.csv) {
           res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${result.filename}"` });
           return res.end(result.body);
@@ -30,7 +108,7 @@ export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT,
         return sendJson(res, 200, result ?? { ok: true });
       }
       if (req.method !== 'GET') return sendJson(res, 405, { error: { code: 'METHOD', message: 'Method not allowed' } });
-      return serveStatic(publicDir, url.pathname, res);
+      return serveStatic(publicDir, url.pathname, res, attendanceToken);
     } catch (e) {
       if (e instanceof AppError) {
         return sendJson(res, e.status, { error: { code: e.code, message: e.message, details: e.details ?? null } });
@@ -42,17 +120,17 @@ export function createServer({ dbFile = process.env.ATTEND_DB ?? path.join(ROOT,
     }
   });
   server.on('close', () => ctx.db.close());
-  return { server, ctx };
+  return { server, ctx, attendanceToken };
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = 1_000_000) {
   return new Promise((resolve, reject) => {
     if (req.method === 'GET' || req.method === 'DELETE') return resolve({});
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > 1_000_000) {
+      if (size > maxBytes) {
         const err = new Error('too large');
         err.code = 'PAYLOAD_TOO_LARGE';
         reject(err);
@@ -63,24 +141,33 @@ function readBody(req) {
     });
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
-      try { resolve(text ? JSON.parse(text) : {}); } catch (e) { reject(e); }
+      if (!text) return resolve({});
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) { return reject(e); }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return reject(new AppError('BAD_BODY', 'Request body must be a JSON object', 400));
+      }
+      resolve(parsed);
     });
     req.on('error', reject);
   });
 }
 
 function sendJson(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 
-function serveStatic(dir, pathname, res) {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+function serveStatic(dir, pathname, res, token) {
+  let rel;
+  try { rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1)); }
+  catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
   const file = path.resolve(dir, rel);
   if (!file.startsWith(dir + path.sep) && file !== dir) {
     res.writeHead(403);
     return res.end('Forbidden');
   }
+  if (rel === 'index.html' && token) setTokenCookie(res, token);
   fs.readFile(file, (err, data) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });

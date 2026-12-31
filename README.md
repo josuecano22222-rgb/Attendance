@@ -1,6 +1,14 @@
 # Attendance and Absence
 
-Attendance tracking, leave management and monthly sheets. It runs as a **web app** (Node 22+) and as a **desktop app** (Electron). Data is stored locally in SQLite. Nothing is sent over the network.
+Attendance tracking, leave management and monthly sheets. It runs as a **web app** (Node 22+) and as a **desktop app** (Electron), in English and Arabic (RTL). Data is stored locally in SQLite. Nothing is sent over the network.
+
+The **monthly attendance register** export follows the classic attendance-sheet layout: a right-to-left register with `No.`, `Title`, `Name`, `Surname`, one column per day of the month, and ten summary count columns (Attendance, Late, Absence, Full-Day Permission, Half-Day Absence, Half-Day Permission, Leave, Sick, Assignment, Training) with vertical headers — in Excel, PDF or CSV, with your customizable header/footer.
+
+**Importing data:** the Employees and Departments pages offer an advanced import for CSV or Excel (.xlsx) files — column headers are auto-mapped from English or Arabic names (and can be adjusted), every row is validated and previewed with per-row errors before anything is written, missing departments can be created on the fly, managers and department heads are linked by Employee ID even when they appear later in the file, and existing employees can be updated by Employee ID instead of duplicated. A template file downloads from the same dialog.
+
+**Recurring days off:** each employee can have personal day-off rules — every Friday, alternate Saturdays, the last Monday of each month — managed from the Day offs tab on their profile, with a live calendar preview while editing. The system also watches recent attendance and smartly suggests a rule when a weekday is consistently left unmarked. Rules are honoured everywhere: marking warns or skips, daily tracking shows the day as off (no missing alerts), working-day counts and leave-day calculations exclude it, and the monthly sheet codes it WO.
+
+The interface is **icon-first**, built on a custom SVG icon system (53 icons on one 24px stroke style, defined in `public/icons.js`). The sidebar is an icon rail by default — text labels appear as hover/focus tooltips (every icon button also carries an `aria-label`), and the rail toggle expands it into a fully labelled menu; the choice is remembered. Toolbar, table and page actions (add, edit, delete, export, mark attendance, send alerts…) are likewise icon-only with tooltips, while form submissions and decisions (Save, Approve…) keep their text labels for clarity. The app's **primary icon** — a white calendar page with an amber checkmark on a deep-teal tile and a subtle clock arc — ships as the desktop icon (Windows/macOS/Linux via Electron), the web favicon, and the in-app brand mark. The **Employees** page follows an enterprise workspace pattern: a workforce metric strip (total / active / inactive / on-leave-today / recently added — all computed live), combinable search plus status, department, marital-status, manager and joining-date filters with removable active-filter chips and a reset action, an identity-led table (initials avatar, name + email, status badges, contact columns) with a refined column-configuration panel (show-all / reset-to-default, locked identity columns, outside-click and Escape dismissal), a grouped add/edit form (personal / employment sections) with an unsaved-changes guard, a profile header with grouped overview cards, skeleton loading, and a card layout on small screens. Geometry is tokenized across every module — 6px control radius (--radius-sm), 8px panels/tables (--radius), 10px dialogs (--radius-lg), 5px tooltips, a standardized 36px (--row) control height with 30px small controls, compact 12px spacing (--pad), flat 1px borders with minimal shadows, and table rows at ~46px — so all pages share one restrained enterprise shape language. (Fixed along the way: the leave-type create form crashed on a null argument — default parameters don't cover null — making "add leave type" silently dead; the form now normalizes null and the scope reader is null-safe.)
 
 ## Web (run in a browser)
 
@@ -17,15 +25,62 @@ Attendance tracking, leave management and monthly sheets. It runs as a **web app
 
 The desktop app starts the same backend on a random localhost port and opens it in a window. Its database is in the per-user data folder (for example `~/.config/Attendance and Absence/attendance.sqlite`). Set `ATTEND_USER_DATA` to use another folder.
 
-Desktop security settings: `contextIsolation`, `sandbox` and `nodeIntegration: false`. External links open in the system browser.
+Desktop security settings: `contextIsolation`, `sandbox` and `nodeIntegration: false`. External links open in the system browser. The app icon is in `build/icon.png`.
+
+## Attendance codes
+
+One record per employee per day, using these codes (cause shown in the app's status guide):
+
+| Code | Meaning | Notes |
+|---|---|---|
+| `P` | Present | Marked by hand |
+| `L` | Late | Present, arrived late |
+| `A` | Absent | |
+| `FP` | Full Permission | Authorised full-day permission |
+| `HA` | Half Absent | Half present, half absent |
+| `HP` | Half Day Leave | Written by a half-day leave application; can also be marked by hand |
+| `LV` | On Leave | Written **only** by an approved leave application, never by hand |
+| `S` | Sick | |
+| `TA` | On Assignment | Present on duty away from the office |
+| `TC` | Training Course | Present at training |
+
+`P`, `L`, `TA` and `TC` count as present — for the dashboard and for the rule that leave cannot cover a worked day. Weekly offs warn before a manual record is saved on them (confirm to override), future dates are blocked unless enabled in Settings, and backdating is limited by Settings.
+
+## Leave
+
+- Leave types can be restricted by **marital status** (`Available to`: Everyone / Single / Married). An employee whose marital status is blank must have it set before they can use a restricted type, and allocations (direct or through a policy) are refused for ineligible employees.
+- Each leave type also has an **audience** that can limit it to one or more **specific employees**, one or more **departments**, and/or a marital status. Leave both lists blank for "everyone" (`Any`). Every set restriction must be met — for example "Operations department + Married" means only married employees in Operations (including its sub-departments) can use it. The rule is enforced consistently: applications are refused with a clear reason, policy allocation skips ineligible rows (reported per row), bulk allocation previews skip ineligible employees, and ineligible types are greyed out in the employee's leave balance. API clients may send either flat fields (`employeeIds`, `departmentIds`, `maritalEligibility`) or a structured object: `eligibility: { employeeIds: [...], departmentIds: [...], maritalEligibility: "Married" }`. Omitting the lists when editing a leave type keeps the current assignment; sending empty lists clears it.
+- A policy row can carry a separate **married allocation**; married employees receive that amount instead of the base amount. Rows the employee is not eligible for are skipped. Neither amount may exceed the leave type maximum.
+- Policies lock their rows after submission (only the name can change); draft policies can be edited or deleted.
+- Approval writes one ledger entry and one `LV` (or `HP` for a half-day) attendance record per counted day, skipping weekly offs. Cancelling reverses the ledger entry and restores any record the leave had replaced. Self-approval is blocked when the setting is on.
+
+## Employees and bulk edit
+
+Employees carry `Single` / `Married` marital status (blank allowed). Selecting rows in the employees table offers **bulk edit**: change status, marital status or department for many employees at once — only the chosen field changes, each record is saved on its own, and failures are reported per employee.
+
+Every data table supports search, sorting, column visibility, paging, selection, and export of the visible or selected rows to **Excel (.xlsx)**, **PDF**, or **CSV**. Every export opens a dialog where you fully customize the document header and footer: a title line, a subtitle line, an optional footer note, the current date, and page numbers (PDF/Excel). Your choices are remembered for the next export. PDFs are print-ready (styled header row, zebra rows, borders, footers with page numbers), and Excel files carry a merged title band, filters, frozen panes and print settings.
+
+## Resetting the database
+
+Settings → **Database** → **Erase all data…** deletes every record — employees, departments, attendance, leave, policies, notifications, the audit log and settings — restarts the ID sequences and restores the factory settings, leaving the database exactly like a fresh installation (the schema is untouched). The button opens a confirmation dialog in which you must type `DELETE` to enable the erase button, and the server likewise refuses reset calls (`POST /api/settings/reset-database`) without that exact confirmation. This cannot be undone: export CSV backups first if you need a record. Afterwards the demo data can be loaded again (dashboard / `npm run seed`), or the app simply starts empty.
+
+## Upgrading an existing database
+
+Databases are migrated automatically on startup (`PRAGMA user_version`). Version 2 adds marital status / eligibility / married amounts and converts attendance records written with the old status names (`Present`, `Absent`, `Half Day`, `Work From Home`, `On Leave`) to the codes above — no data is lost. Version 3 adds the employee/department assignment tables (`leave_type_employees`, `leave_type_departments`) behind the leave-type audience described above. Version 4 removes holidays from the application entirely: the holiday tables and the `holiday_list_id` / `include_holidays` columns are dropped (all other data is kept), weekly offs come only from Settings, and leave is counted over working days only.
+
+## Daily attendance tracking and alerts
+
+**Attendance → Daily attendance** shows, for any date, every active employee's daily record — or `Weekly off` / `Missing` when there is none — with counters for active, recorded, present and missing employees, plus each person's present days so far this month. **Send missing-record alerts** notifies every employee who has no record on a working day (once per employee and date; the Attendance Tool also lists unrecorded employees when marking). Each employee profile's Attendance tab carries a **present-days counter** (days present as `P`/`L`/`TA`/`TC`, per-code breakdown, working days and missing days, year to date), and the daily page lists employees who have not recorded any leave day yet this year.
 
 ## Tests
 
-    npm test     # Node 22 built-in test runner
+    npm test     # Node 22 built-in test runner (91 tests: day math, ledger, policies, daily tracking/alerts, exports, iconography, employees experience, shape system,
+                 # marital rules, leave-type audiences, database reset, the ten codes,
+                 # the v1→v2 migration, the HTTP API and the system-audit regressions)
 
 ## Status and placeholders
 
 - The Linux AppImage and deb were built and the packaged app was launched and checked.
 - The Windows and macOS builds are configured but were not produced here. The Windows build needs Windows or wine. The macOS DMG needs macOS.
-- Replace the placeholder `homepage`, `author` and `maintainer` values in `package.json` before distributing.
-- Code signing is not configured.
+- Replace the placeholder `author` / `maintainer` contact in `package.json` before distributing.
+- Code signing is not configured, and outbound email is queued in the outbox (Settings) rather than delivered — SMTP is not wired up.

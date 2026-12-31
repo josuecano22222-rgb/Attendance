@@ -2,7 +2,7 @@
 // row and bulk selection, CSV export, and view / edit / delete actions.
 // A table opts in by sitting in a .table-wrap. Tables with a checkbox of their own are left alone.
 // Wrappers may declare data-api="/employees" (enables delete and bulk edit) and rows data-id="12".
-import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues } from './core.js';
+import { S, $, $$, t, esc, norm, del, post, toast, fail, modal, refresh, statusText, deptName, opts, field, formValues, exportDialog, ic, confirmAction, ensureApiToken } from './core.js';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPLOYEE_STATUSES = ['Active', 'Inactive', 'Suspended', 'On Notice', 'Left'];
@@ -31,11 +31,15 @@ class TableTool {
     this.body = table.tBodies[0];
     this.headRow = table.tHead.rows[0];
     this.labels = [...this.headRow.cells].map((th) => cellText(th));
+    // Columns the page marks data-lock (identity/selection essentials) can never be hidden.
+    this.lockedCols = new Set([...this.headRow.cells].map((th, i) => (th.hasAttribute('data-lock') ? i : -1)).filter((i) => i >= 0));
     this.rows = [...this.body.rows].filter((tr) => tr.cells.length > 0);
     // Tables without a real id still get selection and export; they never reach the API (no data-api).
     if (!this.api) this.rows.forEach((tr, i) => { if (rowIdOf(tr) === null) tr.dataset.id = `row-${i}`; });
     this.hasIds = this.rows.some((tr) => rowIdOf(tr) !== null);
-    this.offset = this.hasIds ? 1 : 0;
+    this.hasSelection = !!this.api; // selection checkboxes only where a bulk action exists (D41)
+    this.offset = this.hasSelection ? 1 : 0;
+    this.pageActions = rows.some((tr) => tr.querySelector('td.actions') || tr.querySelector('[data-et],[data-dt],[data-de],[data-dd],[data-bd],[data-me],[data-md],[data-sub],[data-rename],[data-delp],[data-cancel],[data-daily-edit],[data-daily-mark],[data-act]'));
     this.key = `tt:${location.hash.split('?')[0]}|${index}|${this.labels.join('|').slice(0, 120)}`;
     const saved = this.load();
     this.state = { q: '', sort: null, page: 0, size: saved.size ?? 25, hidden: new Set(saved.hidden ?? []), selected: new Set(), last: null };
@@ -48,7 +52,7 @@ class TableTool {
   init() {
     const { table, headRow, rows } = this;
     // selection column
-    if (this.hasIds) {
+    if (this.hasSelection) {
       const th = document.createElement('th');
       th.className = 'tt-c tt-select';
       th.innerHTML = `<input type="checkbox" class="tt-all" aria-label="${esc(t('selectAll'))}">`;
@@ -61,7 +65,8 @@ class TableTool {
         tr.insertBefore(td, tr.firstChild);
       });
     }
-    // actions column
+    // actions column — only when the page did not declare its own (D09)
+    if (!this.pageActions && !wrap.hasAttribute('data-tt-actions')) {
     const ath = document.createElement('th');
     ath.className = 'tt-c tt-act';
     ath.setAttribute('aria-label', t('actions') || '');
@@ -70,11 +75,12 @@ class TableTool {
       const td = document.createElement('td');
       td.className = 'tt-c tt-act';
       const id = rowIdOf(tr);
-      td.innerHTML = `<button type="button" class="btn sm" data-tt="view" aria-label="${esc(t('view'))}">${esc(t('view'))}</button>` +
-        (this.hasEdit(tr) ? ` <button type="button" class="btn sm" data-tt="edit">${esc(t('edit'))}</button>` : '') +
-        (this.api && id !== null ? ` <button type="button" class="btn sm danger" data-tt="delete">${esc(t('delete'))}</button>` : '');
+      td.innerHTML = `<button type="button" class="btn sm icon-only" data-tt="view" aria-label="${esc(t('view'))}" data-tip="${esc(t('view'))}" data-tip-pos="top">${ic('eye')}</button>` +
+        (this.hasEdit(tr) ? ` <button type="button" class="btn sm icon-only" data-tt="edit" aria-label="${esc(t('edit'))}" data-tip="${esc(t('edit'))}" data-tip-pos="top">${ic('pencil')}</button>` : '') +
+        (this.api && id !== null ? ` <button type="button" class="btn sm icon-only danger" data-tt="delete" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}" data-tip-pos="top">${ic('trash')}</button>` : '');
       tr.appendChild(td);
     });
+    }
     // sortable headers
     [...headRow.cells].forEach((th, i) => {
       if (th.classList.contains('tt-c')) return;
@@ -86,29 +92,31 @@ class TableTool {
     const bar = document.createElement('div');
     bar.className = 'tt-bar';
     bar.innerHTML = `
-      <input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">
+      ${this.wrap.hasAttribute('data-tt-nosearch') ? '' : `<input type="search" class="tt-q" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}">`}
       <span class="tt-count muted small" aria-live="polite"></span>
       <span class="tt-spacer"></span>
-      <details class="tt-cols"><summary class="btn sm">${esc(t('columns'))}</summary>
-        <div class="tt-colmenu">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label><input type="checkbox" data-col="${i}" ${this.state.hidden.has(i) ? '' : 'checked'}> ${esc(l)}</label>` : '')).join('')}</div>
+      <details class="tt-cols"><summary class="btn sm icon-only" aria-label="${esc(t('columns'))}" data-tip="${esc(t('columns'))}">${ic('columns')}</summary>
+        <div class="tt-colmenu"><div class="tt-colmenu-list">${this.labels.map((l, i) => (this.labels.length && i >= 0 && l !== '' ? `<label class="tt-colrow${this.lockedCols.has(i) ? ' locked' : ''}"${this.lockedCols.has(i) ? ` title="${esc(t('columnRequired'))}"` : ''}><input type="checkbox" data-col="${i}" ${this.lockedCols.has(i) ? 'checked disabled' : (this.state.hidden.has(i) ? '' : 'checked')} aria-label="${esc(l)}"><span class="tt-colname" title="${esc(l)}">${esc(l)}</span><span class="tt-collock">${this.lockedCols.has(i) ? ic('lock', 'sm') : ''}</span></label>` : '')).join('')}</div>
+          <div class="tt-colmenu-foot"><button type="button" class="btn sm ghost" data-colact="show-all">${esc(t('showAllColumns'))}</button><button type="button" class="btn sm ghost" data-colact="reset">${esc(t('defaultColumns'))}</button></div>
+        </div>
       </details>
-      <button type="button" class="btn sm" data-tt="export">⇩ ${esc(t('export'))}</button>`;
+      ${this.wrap.hasAttribute('data-tt-noexport') ? '' : `<button type="button" class="btn sm icon-only" data-tt="export" aria-label="${esc(t('export'))}" data-tip="${esc(t('export'))}">${ic('download')}</button>`}`;
     const sel = document.createElement('div');
     sel.className = 'tt-sel';
     sel.hidden = true;
     sel.setAttribute('role', 'region');
     sel.setAttribute('aria-label', t('selected'));
     sel.innerHTML = `<strong class="tt-selcount"></strong>
-      <button type="button" class="btn sm" data-tt="clear">${esc(t('clearSelection'))}</button>
-      <button type="button" class="btn sm" data-tt="export-sel">⇩ ${esc(t('exportSelected'))}</button>
-      ${this.api && BULK[this.api] ? `<button type="button" class="btn sm primary" data-tt="bulk">${esc(t('bulkEdit'))}</button>` : ''}
-      ${this.api ? `<button type="button" class="btn sm danger" data-tt="bulk-del">${esc(t('delete'))}</button>` : ''}`;
+      <button type="button" class="btn sm icon-only" data-tt="clear" aria-label="${esc(t('clearSelection'))}" data-tip="${esc(t('clearSelection'))}">${ic('x')}</button>
+      <button type="button" class="btn sm icon-only" data-tt="export-sel" aria-label="${esc(t('exportSelected'))}" data-tip="${esc(t('exportSelected'))}">${ic('download')}</button>
+      ${this.api && BULK[this.api] ? `<button type="button" class="btn sm icon-only primary" data-tt="bulk" aria-label="${esc(t('bulkEdit'))}" data-tip="${esc(t('bulkEdit'))}">${ic('sliders')}</button>` : ''}
+      ${this.api ? `<button type="button" class="btn sm icon-only danger" data-tt="bulk-del" aria-label="${esc(t('delete'))}" data-tip="${esc(t('delete'))}">${ic('trash')}</button>` : ''}`;
     const pager = document.createElement('div');
     pager.className = 'tt-pager';
     pager.innerHTML = `<label class="small muted">${esc(t('rowsPerPage'))} <select class="tt-size">${PAGE_SIZES.map((n) => `<option value="${n}" ${n === this.state.size ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <span class="tt-spacer"></span><span class="tt-range small muted"></span>
-      <button type="button" class="btn sm" data-tt="prev">‹ ${esc(t('previous'))}</button>
-      <button type="button" class="btn sm" data-tt="next">${esc(t('next'))} ›</button>`;
+      <button type="button" class="btn sm icon-only" data-tt="prev" aria-label="${esc(t('previous'))}" data-tip="${esc(t('previous'))}">${ic(S.lang === 'ar' ? 'chev-r' : 'chev-l')}</button>
+      <button type="button" class="btn sm icon-only" data-tt="next" aria-label="${esc(t('next'))}" data-tip="${esc(t('next'))}">${ic(S.lang === 'ar' ? 'chev-l' : 'chev-r')}</button>`;
     this.wrap.before(bar, sel);
     this.wrap.after(pager);
     this.bar = bar; this.sel = sel; this.pager = pager;
@@ -117,7 +125,7 @@ class TableTool {
   }
 
   hasEdit(tr) {
-    return !!tr.querySelector('[data-edit]') || [...tr.querySelectorAll('button')].some((b) => b.textContent.trim() === t('edit')) || !!tr.querySelector('a[href^="#/employees/"]');
+    return !!tr.querySelector('[data-edit]') || [...tr.querySelectorAll('button')].some((b) => b.dataset.tt === 'edit' || b.textContent.trim() === t('edit')) || !!tr.querySelector('a[href^="#/employees/"]');
   }
 
   visibleRows() {
@@ -131,19 +139,46 @@ class TableTool {
 
   wire() {
     const { wrap, bar, sel, pager, headRow, body } = this;
-    bar.querySelector('.tt-q').addEventListener('input', (e) => { this.state.q = e.target.value; this.state.page = 0; this.render(); });
+    bar.querySelector('.tt-q')?.addEventListener('input', (e) => { this.state.q = e.target.value; this.state.page = 0; this.render(); });
     bar.querySelectorAll('.tt-colmenu input[data-col]').forEach((cb) => cb.addEventListener('change', () => {
       const i = Number(cb.dataset.col);
       cb.checked ? this.state.hidden.delete(i) : this.state.hidden.add(i);
       this.save(); this.render();
     }));
-    bar.querySelector('[data-tt="export"]').addEventListener('click', () => this.exportCsv(this.visibleRows()));
+    // column menu: show-all / reset-to-default, plus outside-click and Escape dismissal
+    const colsDetails = bar.querySelector('.tt-cols');
+    const syncColChecks = () => bar.querySelectorAll('.tt-colmenu input[data-col]').forEach((cb) => { const i = Number(cb.dataset.col); cb.checked = this.lockedCols.has(i) || !this.state.hidden.has(i); });
+    bar.querySelector('[data-colact="show-all"]')?.addEventListener('click', () => { this.state.hidden.clear(); this.save(); syncColChecks(); this.render(); });
+    bar.querySelector('[data-colact="reset"]')?.addEventListener('click', () => {
+      this.state.hidden.clear(); this.state.size = 25; this.state.page = 0; this.state.q = ''; this.state.sort = null;
+      this.save(); syncColChecks();
+      const si = pager.querySelector('.tt-size'); if (si) si.value = '25';
+      const q = bar.querySelector('.tt-q'); if (q) q.value = '';
+      this.render();
+    });
+    const closeCols = (e) => {
+      if (!colsDetails.isConnected) { document.removeEventListener('click', closeCols); document.removeEventListener('keydown', closeCols); return; }
+      if (!colsDetails.open) return;
+      if (e.type === 'keydown' && e.key !== 'Escape') return;
+      if (e.type === 'click' && colsDetails.contains(e.target)) return;
+      colsDetails.open = false;
+    };
+    document.addEventListener('click', closeCols);
+    document.addEventListener('keydown', closeCols);
+    // Flip above the button when there is not enough room below it.
+    colsDetails.addEventListener('toggle', () => {
+      if (!colsDetails.open) return;
+      const r = colsDetails.querySelector('summary').getBoundingClientRect();
+      const h = colsDetails.querySelector('.tt-colmenu').getBoundingClientRect().height;
+      colsDetails.classList.toggle('up', r.bottom + h + 12 > window.innerHeight && r.top - h - 12 > 0);
+    });
+    bar.querySelector('[data-tt="export"]')?.addEventListener('click', () => this.exportTable(this.visibleRows()));
     pager.querySelector('.tt-size').addEventListener('change', (e) => { this.state.size = Number(e.target.value); this.state.page = 0; this.save(); this.render(); });
     pager.querySelector('[data-tt="prev"]').addEventListener('click', () => { this.state.page = Math.max(0, this.state.page - 1); this.render(); });
     pager.querySelector('[data-tt="next"]').addEventListener('click', () => { this.state.page += 1; this.render(); });
     // sort on header click or Enter
     headRow.addEventListener('click', (e) => { const th = e.target.closest('th.tt-sort'); if (th) this.sortBy(Number(th.dataset.col)); });
-    headRow.addEventListener('keydown', (e) => { const th = e.target.closest?.('th.tt-sort'); if (th && e.key === 'Enter') this.sortBy(Number(th.dataset.col)); });
+    headRow.addEventListener('keydown', (e) => { const th = e.target.closest?.('th.tt-sort'); if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.sortBy(Number(th.dataset.col)); } });
     // header select-all: every row that matches the filter, across pages
     headRow.querySelector('.tt-all')?.addEventListener('change', (e) => {
       this.visibleRows().forEach((tr) => {
@@ -177,7 +212,7 @@ class TableTool {
     });
     // selection bar
     sel.querySelector('[data-tt="clear"]').addEventListener('click', () => { this.state.selected.clear(); this.render(); });
-    sel.querySelector('[data-tt="export-sel"]').addEventListener('click', () => this.exportCsv(this.selectedRows()));
+    sel.querySelector('[data-tt="export-sel"]').addEventListener('click', () => this.exportTable(this.selectedRows()));
     sel.querySelector('[data-tt="bulk-del"]')?.addEventListener('click', () => this.bulkDelete());
     sel.querySelector('[data-tt="bulk"]')?.addEventListener('click', () => this.bulkEdit());
   }
@@ -188,6 +223,10 @@ class TableTool {
     else if (s.dir === 1) this.state.sort = { col, dir: -1 };
     else this.state.sort = null;
     this.state.page = 0;
+    this.wrap.querySelectorAll('th.tt-sort').forEach((th) => {
+      if (this.state.sort && Number(th.dataset.col) === this.state.sort.col) th.setAttribute('aria-sort', this.state.sort.dir === 1 ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    });
     this.render();
   }
 
@@ -253,7 +292,7 @@ class TableTool {
     const id = this.idOf(tr);
     if (what === 'view') return this.view(tr);
     if (what === 'edit') {
-      const b = tr.querySelector('[data-edit]') ?? [...tr.querySelectorAll('button')].find((x) => x.textContent.trim() === t('edit'));
+      const b = tr.querySelector('[data-edit]') ?? [...tr.querySelectorAll('button')].find((x) => !x.closest('.tt-act') && (x.dataset.tt === 'edit' || x.textContent.trim() === t('edit')));
       if (b) return b.click();
       const a = tr.querySelector('a[href^="#/employees/"]');
       if (a) location.hash = a.getAttribute('href');
@@ -275,7 +314,9 @@ class TableTool {
 
   async deleteOne(id) {
     if (!this.api || id === null) return;
-    if (!confirm(t('confirmDelete'))) return;
+    const tr = this.rows.find((r) => String(this.idOf(r)) === String(id));
+    const name = tr ? (cellText(tr.cells[this.offset]) || String(id)) : String(id);
+    if (!(await confirmAction(`${t('delete')} “${name}”? ${t('cannotUndo')}`))) return;
     try {
       await del(`${this.api}/${id}`);
       toast(`${t('deleted')} ✓`);
@@ -286,7 +327,8 @@ class TableTool {
   async bulkDelete() {
     const list = this.selectedRows();
     if (!list.length) return;
-    if (!confirm(t('confirmDelete'))) return;
+    const names = list.slice(0, 3).map((tr) => cellText(tr.cells[this.offset]) || String(this.idOf(tr)));
+    if (!(await confirmAction(`${t('delete')} ${list.length} ${t('selected')}: ${names.join(', ')}${list.length > 3 ? '…' : ''}? ${t('cannotUndo')}`))) return;
     const failed = [];
     let ok = 0;
     for (const tr of list) {
@@ -332,19 +374,52 @@ class TableTool {
     });
   }
 
-  exportCsv(list) {
+  exportTable(list) {
     if (!list.length) return toast(t('noRowsSelected'), 'err');
     const cols = [...this.headRow.cells].map((c, i) => ({ c, i })).filter(({ c, i }) => !c.classList.contains('tt-c') && !this.state.hidden.has(i - this.offset));
-    const esc2 = (v) => { const s = String(v ?? '').replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
-    const lines = [cols.map(({ c }) => esc2(cellText(c))).join(',')];
-    list.forEach((tr) => lines.push(cols.map(({ i }) => esc2(cellText(tr.cells[i]))).join(',')));
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${(location.hash.split('/')[1] || 'table').split('?')[0]}-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    const labels = cols.map(({ c }) => cellText(c));
+    const rows = list.map((tr) => cols.map(({ i }) => cellText(tr.cells[i])));
+    const base = (location.hash.split('/')[1] || 'table').split('?')[0];
+    const stamp = new Date().toISOString().slice(0, 10);
+    const saveBlob = (blob, name) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    };
+    exportDialog({
+      pathKey: 'table',
+      serverHeaders: false,
+      title2: t(base) !== base ? t(base) : base,
+      onExport: async (o) => {
+        if (o.format === 'csv') {
+          const esc2 = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; s = s.replace(/"/g, '""'); return /[",\n]/.test(s) ? `"${s}"` : s; };
+          const lines = [];
+          if (o.line1) lines.push(esc2(o.line1));
+          const l2 = [o.line2, o.showDate ? stamp : ''].filter(Boolean).join(' · ');
+          if (l2) lines.push(esc2(l2));
+          if (lines.length) lines.push('');
+          lines.push(labels.map(esc2).join(','));
+          rows.forEach((r) => lines.push(r.map(esc2).join(',')));
+          if (o.footer) { lines.push(''); lines.push(esc2(o.footer)); }
+          saveBlob(new Blob([String.fromCharCode(0xFEFF) + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), `${base}-${stamp}.csv`);
+          return;
+        }
+        const token = await ensureApiToken();
+        const res = await fetch('/api/export/table', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Attendance-Token': token } : {}) },
+          body: JSON.stringify({ ...o, columns: labels, rows }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error?.message || t('export'));
+        }
+        saveBlob(await res.blob(), `${base}-${stamp}.${o.format === 'xlsx' ? 'xlsx' : 'pdf'}`);
+      },
+    });
   }
 }
 

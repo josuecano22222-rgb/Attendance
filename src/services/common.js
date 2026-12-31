@@ -1,4 +1,6 @@
 // Shared helpers: transactions (nesting-safe), settings, audit trail, notifications, outbound email queue.
+import { bad } from '../core/errors.js';
+
 const depth = new WeakMap();
 
 /** Runs fn in one transaction. Nested calls join the outer transaction. */
@@ -24,6 +26,11 @@ export function getSetting(db, key) {
   return row ? row.value : null;
 }
 
+export function trackingStart(db) {
+  const v = getSetting(db, 'attendance_tracking_start');
+  return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+}
+
 export function getAllSettings(db) {
   return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
 }
@@ -33,6 +40,65 @@ export function setSetting(db, key, value) {
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
   ).run(key, String(value));
+}
+
+// Factory settings, mirroring the initial rows inserted by the v1 schema (src/core/schema.js).
+// Restored after a database reset so the app starts exactly like a fresh installation.
+const DEFAULT_SETTINGS = {
+  company_name: 'My Company',
+  timezone: 'Europe/Amsterdam',
+  weekly_off: '[0,6]',
+  leave_year_start: '01-01',
+  language: 'en',
+  theme: 'light',
+  accent: '#2563eb',
+  density: 'comfortable',
+  employee_series_prefix: 'EMP-',
+  employee_series_next: '1',
+  attendance_backdated_days: '31',
+  attendance_tracking_start: '',
+  attendance_future_allowed: '0',
+  leave_prohibit_self_approval: '1',
+  leave_backdated_days: '',
+  leave_approver_required: '1',
+};
+
+/**
+ * Erases ALL data from the database: every row in every application table
+ * (employees, attendance, leave, policies, notifications, audit
+ * log, outbox, …), ID sequences restart at 1, and factory settings are
+ * restored. The schema itself is untouched, so the database is immediately
+ * usable again (including loading demo data). This is irreversible.
+ *
+ * Guarded: the caller must pass confirmation === 'DELETE' exactly.
+ */
+export function resetDatabase(db, confirmation) {
+  if (confirmation !== 'DELETE') {
+    throw bad('Erasing the database requires confirmation: type DELETE');
+  }
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all()
+    .map((r) => r.name);
+  const hasSequence = db
+    .prepare("SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
+    .get();
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    transaction(db, () => {
+      for (const name of tables) {
+        db.exec(`DELETE FROM "${name.replaceAll('"', '""')}"`);
+      }
+      if (hasSequence) db.exec('DELETE FROM sqlite_sequence');
+      for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+        setSetting(db, key, value);
+      }
+    });
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+  db.exec('VACUUM');
+  return { ok: true, tables: tables.length };
 }
 
 export function audit(db, entity, entityId, action, detail = {}) {

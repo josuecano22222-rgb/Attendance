@@ -13,20 +13,17 @@ const submit = (c, e, type, from, to, extra = {}) =>
 const approve = (c, id, by = c.mgr.id) => leave.approveLeave(c.db, c.clock, id, { approverId: by });
 const balance = (c, e, type) => leave.ledgerBalance(c.db, e.id, type.id);
 
-describe('leave day math (section 12.7, weekends and holidays)', () => {
-  test('weekly offs and holidays are excluded; include-holiday types count them', () => {
-    const holidays = new Set(['2027-03-15']);
-    const normal = { include_holidays: 0 };
-    const r = leave.calcLeaveDays({ from: '2027-03-12', to: '2027-03-16', halfDay: false, leaveType: normal, weekendDays: WEEKEND, holidays });
-    assert.equal(r.days, 2);
-    assert.deepEqual(r.breakdown.map((b) => b.reason), ['working', 'weekly_off', 'weekly_off', 'holiday', 'working']);
-    const withHol = leave.calcLeaveDays({ from: '2027-03-12', to: '2027-03-16', halfDay: false, leaveType: { include_holidays: 1 }, weekendDays: WEEKEND, holidays });
-    assert.equal(withHol.days, 5);
+describe('leave day math (section 12.7, weekends)', () => {
+  test('weekly offs are excluded from leave day counts', () => {
+    const r = leave.calcLeaveDays({ from: '2027-03-12', to: '2027-03-16', halfDay: false, weekendDays: WEEKEND });
+    assert.equal(r.days, 3);
+    assert.deepEqual(r.breakdown.map((b) => b.reason), ['working', 'weekly_off', 'weekly_off', 'working', 'working']);
+    assert.equal(r.breakdown.find((b) => b.date === '2027-03-15').value, 1, 'Monday 2027-03-15 is an ordinary working day');
   });
 
   test('a half-day date counts 0.5 and the rest count 1', () => {
-    const r = leave.calcLeaveDays({ from: '2027-03-12', to: '2027-03-16', halfDay: true, halfDate: '2027-03-16', leaveType: { include_holidays: 0 }, weekendDays: WEEKEND, holidays: new Set(['2027-03-15']) });
-    assert.equal(r.days, 1.5);
+    const r = leave.calcLeaveDays({ from: '2027-03-12', to: '2027-03-16', halfDay: true, halfDate: '2027-03-16', weekendDays: WEEKEND });
+    assert.equal(r.days, 2.5);
   });
 
   test('a single-day half leave is 0.5 days end to end', () => {
@@ -39,16 +36,16 @@ describe('leave day math (section 12.7, weekends and holidays)', () => {
 });
 
 describe('leave application to ledger and attendance (12.1, 12.2)', () => {
-  test('approval creates one ledger entry and On Leave attendance per leave day; holidays are skipped', () => {
+  test('approval creates one ledger entry and On Leave attendance per leave day; weekly offs are skipped', () => {
     const c = setup();
     const e = c.emp();
     leave.createAllocation(c.db, c.clock, { employeeId: e.id, leaveTypeId: c.annual.id, fromDate: '2027-01-01', toDate: '2027-12-31', leaves: 18 });
     const { application } = submit(c, e, c.annual, '2027-03-12', '2027-03-16');
-    assert.equal(application.total_days, 2);
+    assert.equal(application.total_days, 3);
     approve(c, application.id);
-    assert.equal(balance(c, e, c.annual), 16);
+    assert.equal(balance(c, e, c.annual), 15);
     const rows = c.db.prepare('SELECT att_date, status FROM attendance WHERE employee_id = ? ORDER BY att_date').all(e.id);
-    assert.deepEqual(rows.map((r) => ({ ...r })), [{ att_date: '2027-03-12', status: 'LV' }, { att_date: '2027-03-16', status: 'LV' }]);
+    assert.deepEqual(rows.map((r) => ({ ...r })), [{ att_date: '2027-03-12', status: 'LV' }, { att_date: '2027-03-15', status: 'LV' }, { att_date: '2027-03-16', status: 'LV' }]);
   });
 
   test('cancelling an approved leave restores the balance and removes its attendance', () => {
@@ -265,17 +262,17 @@ describe('ledger, transactions and identifiers (12.3, 12.8, 12.9)', () => {
 });
 
 describe('attendance (section 4 and 5)', () => {
-  test('one record per employee per day; future dates are blocked; holidays warn until confirmed', () => {
+  test('one record per employee per day; future dates are blocked; weekly offs warn until confirmed', () => {
     const c = setup('2027-03-16');
     const e = c.emp();
     att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-09', status: 'P' });
     assert.throws(() => att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-09', status: 'A' }), /already exists/);
     assert.throws(() => att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-20', status: 'P' }), /future date/);
-    assert.throws(() => att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-15', status: 'P' }), (err) => err.code === 'WARNINGS');
-    att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-15', status: 'P', confirm: true });
+    assert.throws(() => att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-13', status: 'P' }), (err) => err.code === 'WARNINGS');
+    att.markAttendance(c.db, c.clock, { employeeId: e.id, date: '2027-03-13', status: 'P', confirm: true });
   });
 
-  test('the Attendance Tool groups employees and skips holidays and approved leave with reasons', () => {
+  test('the Attendance Tool groups employees and skips weekly offs and approved leave with reasons', () => {
     const c = setup();
     const e1 = c.emp({ firstName: 'Alpha' });
     const e2 = c.emp({ firstName: 'Beta' });
@@ -291,9 +288,9 @@ describe('attendance (section 4 and 5)', () => {
     const onLeaveDay = att.attendanceTool(c.db, c.clock, { date: '2027-03-08' });
     assert.ok(onLeaveDay.marked.some((r) => r.id === e3.id && r.status === 'LV'), 'approved leave writes an LV record, so the Tool shows it as marked');
     assert.ok(onLeaveDay.noAttendance.some((r) => r.id === e1.id));
-    const holidayTool = att.attendanceTool(c.db, c.clock, { date: '2027-03-15' });
-    assert.ok(holidayTool.skipped.every((r) => r.reason === 'Holiday' || r.reason === 'Weekly off' || /leave/.test(r.reason) || r.reason.startsWith('Status') || r.reason.startsWith('Outside')));
-    assert.ok(holidayTool.noAttendance.length === 0);
+    const weeklyOffTool = att.attendanceTool(c.db, c.clock, { date: '2027-03-13' });
+    assert.ok(weeklyOffTool.skipped.length > 0 && weeklyOffTool.skipped.every((r) => r.reason === 'Weekly off'));
+    assert.equal(weeklyOffTool.noAttendance.length, 0);
   });
 
   test('bulk marking skips employees with a reason and never overwrites an existing record', () => {
@@ -327,12 +324,12 @@ describe('attendance (section 4 and 5)', () => {
     assert.equal(code('2027-03-09'), 'A');
     assert.equal(code('2027-03-02'), 'LV');
     assert.equal(code('2027-03-13'), 'WO');
-    assert.equal(code('2027-03-15'), 'H');
+    assert.equal(code('2027-03-15'), '', 'a future working day stays blank');
     assert.equal(code('2027-03-10'), '-', 'today, unmarked');
     assert.equal(code('2027-03-11'), '', 'future days stay blank');
     assert.equal(sheet.totals.P, 1);
     assert.equal(sheet.totals.A, 1);
     assert.equal(sheet.totals.LV, 2);
-    assert.equal(sheet.totals.H, 1);
+    assert.ok(sheet.totals.WO > 0, 'weekly offs are counted');
   });
 });

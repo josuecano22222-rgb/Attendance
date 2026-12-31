@@ -1,6 +1,6 @@
 {
   "name": "attendance-absence-system",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Attendance and absence management: web app and desktop app (Electron), Node 22+ built-in SQLite",
@@ -67,9 +67,13 @@
       "allowToChangeInstallationDirectory": true
     }
   },
-  "homepage": "https://example.com/attendance-absence",
+  "homepage": "https://github.com/josuecano22222-rgb/Attendance",
   "author": {
     "name": "Attendance and Absence Team",
     "email": "support@example.com"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "pdfkit": "^0.21.0"
   }
 }

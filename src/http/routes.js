@@ -1,14 +1,19 @@
 import { bad, notFound } from '../core/errors.js';
-import { getAllSettings, setSetting } from '../services/common.js';
-import { peopleService, holidayService } from '../services/people.js';
+import { getAllSettings, setSetting, resetDatabase } from '../services/common.js';
+import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
-import { monthlySheet, dashboard, toCsv } from '../services/reports.js';
+import { monthlySheet, dashboard } from '../services/reports.js';
+import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
+import { createBackupBuffer, restoreBackup } from '../services/backup.js';
+import { parseImportFile, previewEmployees, commitEmployees, previewDepartments, commitDepartments, importTemplate } from '../services/import.js';
+import { dayOffService, employeeDayOffs, previewRange } from '../services/dayoffs.js';
+import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
   companyName: 'company_name', timezone: 'timezone', weeklyOff: 'weekly_off', language: 'language', theme: 'theme', accent: 'accent',
-  density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed',
+  density: 'density', attendanceBackdatedDays: 'attendance_backdated_days', attendanceFutureAllowed: 'attendance_future_allowed', attendanceTrackingStart: 'attendance_tracking_start',
   leaveProhibitSelfApproval: 'leave_prohibit_self_approval', leaveBackdatedDays: 'leave_backdated_days',
   leaveApproverRequired: 'leave_approver_required', employeeSeriesPrefix: 'employee_series_prefix',
 };
@@ -45,6 +50,8 @@ export function buildRoutes({ db, clock }) {
           throw bad('Density must be comfortable or compact');
         } else if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(String(v))) {
           throw bad('Accent must be a hex colour like #2563eb');
+        } else if (key === 'attendance_tracking_start' && String(v ?? '') !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
+          throw bad('Tracking start must be a date (YYYY-MM-DD) or blank');
         } else if (['attendance_backdated_days'].includes(key) && (String(v) !== '' && !(Number(v) >= 0))) {
           throw bad('Enter a number of days or leave blank');
         } else if (key === 'leave_backdated_days' && String(v) !== '' && !(Number(v) >= 0)) {
@@ -60,12 +67,13 @@ export function buildRoutes({ db, clock }) {
 
   add('GET', '/api/meta', () => ({
     departments: peopleService.listDepartments(db),
-    branches: peopleService.listBranches(db),
-    designations: peopleService.listDesignations(db),
     leaveTypes: leave.leaveTypeService.list(db),
-    holidayLists: holidayService.lists(db),
     policies: leave.policyService.list(db),
-    employees: db.prepare(`SELECT id, employee_number, first_name, last_name, status FROM employees ORDER BY first_name, last_name`).all(),
+    statuses: STATUSES,
+    employees: db.prepare(`SELECT id, employee_number, title, first_name, middle_name, last_name, family_name,
+      replace(replace(trim(first_name || ' ' || middle_name || ' ' || last_name || ' ' || family_name), '  ', ' '), '  ', ' ') AS full_name,
+      COALESCE(NULLIF(full_name_ar, ''), replace(replace(trim(first_name || ' ' || middle_name || ' ' || last_name || ' ' || family_name), '  ', ' '), '  ', ' ')) AS full_name_ar,
+      marital_status, department_id, status, leave_approver_id FROM employees ORDER BY first_name, last_name`).all(),
     today: clock.today(),
     hasData: hasData(db),
   }));
@@ -75,16 +83,41 @@ export function buildRoutes({ db, clock }) {
     return seedDemo(db, clock);
   });
 
+  // Erases every record in the database. Guarded server-side: the request body
+  // must carry { confirmation: 'DELETE' } (the settings UI asks the user to type it).
+  // Restorable backup (VACUUM INTO) and validated restore (audit D43).
+  add('GET', '/api/settings/backup', () => ({
+    file: true,
+    filename: `attendance-backup-${clock.today()}.sqlite`,
+    contentType: 'application/vnd.sqlite3',
+    body: createBackupBuffer(db),
+  }));
+  add('POST', '/api/settings/restore', ({ body }) => {
+    const b64 = String(body?.dataBase64 ?? '');
+    if (!b64 || b64.length > 34_000_000 || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw bad('Choose a valid backup file');
+    const result = restoreBackup(db, Buffer.from(b64.replace(/\s/g, ''), 'base64'), body?.confirmation);
+    console.warn(`[settings] Database restored from backup: ${result.restoredTables} tables`);
+    return result;
+  });
+
+  add('POST', '/api/settings/reset-database', ({ body }) => {
+    const result = resetDatabase(db, body?.confirmation);
+    console.warn(`[settings] Database erased from Settings: ${result.tables} tables cleared`);
+    return result;
+  });
+
   // ---- dashboard ----
   add('GET', '/api/dashboard', () => dashboard(db, clock));
 
   // ---- employees ----
   add('GET', '/api/employees', (c) => peopleService.list(db, c.query));
   add('POST', '/api/employees', (c) => peopleService.create(db, c.body));
+  add('POST', '/api/employees/bulk-update', (c) => peopleService.bulkUpdate(db, c.body?.ids, c.body?.set));
   add('GET', '/api/employees/:id', (c) => peopleService.get(db, c.params.id));
   add('GET', '/api/employees/:id/profile', (c) => ({
     ...peopleService.profile(db, c.params.id),
     leaveSummary: leave.leaveSummary(db, c.params.id),
+    attendanceSummary: att.presentDayCounts(db, clock, c.params.id, {}),
     ledger: leave.ledgerRows(db, { employeeId: c.params.id }).slice(0, 200),
   }));
   add('PUT', '/api/employees/:id', (c) => peopleService.update(db, c.params.id, c.body));
@@ -96,26 +129,37 @@ export function buildRoutes({ db, clock }) {
   add('POST', '/api/departments', (c) => peopleService.createDepartment(db, c.body));
   add('PUT', '/api/departments/:id', (c) => peopleService.updateDepartment(db, c.params.id, c.body));
   add('DELETE', '/api/departments/:id', (c) => peopleService.removeDepartment(db, c.params.id));
-  add('GET', '/api/branches', () => peopleService.listBranches(db));
-  add('POST', '/api/branches', (c) => peopleService.createBranch(db, c.body));
-  add('GET', '/api/designations', () => peopleService.listDesignations(db));
-  add('POST', '/api/designations', (c) => peopleService.createDesignation(db, c.body));
 
-  // ---- holidays ----
-  add('GET', '/api/holiday-lists', () => holidayService.lists(db));
-  add('POST', '/api/holiday-lists', (c) => holidayService.createList(db, c.body));
-  add('DELETE', '/api/holiday-lists/:id', (c) => holidayService.removeList(db, c.params.id));
-  add('GET', '/api/holiday-lists/:id/holidays', (c) => holidayService.holidays(db, c.params.id));
-  add('POST', '/api/holiday-lists/:id/holidays', (c) => holidayService.addHoliday(db, c.params.id, c.body));
-  add('DELETE', '/api/holidays/:id', (c) => holidayService.removeHoliday(db, c.params.id));
+  // ---- advanced import (CSV/XLSX upload -> mapping -> preview -> commit) ----
+  add('POST', '/api/import/parse', async (c) => parseImportFile(
+    Buffer.from(String(c.body?.dataBase64 ?? '').replace(/\s/g, ''), 'base64'),
+    String(c.body?.fileName ?? ''),
+    String(c.body?.dataset ?? ''),
+  ));
+  add('GET', '/api/import/:dataset/template', (c) => importTemplate(c.params.dataset, clock.today()));
+  add('POST', '/api/import/employees/preview', (c) => previewEmployees(db, c.body));
+  add('POST', '/api/import/employees/commit', (c) => commitEmployees(db, c.body));
+  add('POST', '/api/import/departments/preview', (c) => previewDepartments(db, c.body));
+  add('POST', '/api/import/departments/commit', (c) => commitDepartments(db, c.body));
+
+  // ---- recurring employee day-offs ----
+  add('GET', '/api/employees/:id/day-offs', (c) => employeeDayOffs(db, clock, c.params.id));
+  add('POST', '/api/employees/:id/day-offs', (c) => dayOffService.create(db, c.params.id, c.body));
+  add('PUT', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.update(db, c.params.id, c.params.ruleId, c.body));
+  add('DELETE', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.remove(db, c.params.id, c.params.ruleId));
+  add('GET', '/api/employees/:id/day-offs/preview', (c) => previewRange(db, c.params.id, c.query.from, c.query.to));
 
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));
   add('POST', '/api/attendance', (c) => att.markAttendance(db, clock, c.body));
   add('POST', '/api/attendance/bulk', (c) => att.markBulk(db, clock, c.body));
+  add('POST', '/api/attendance/range-preview', (c) => att.previewAttendanceRange(db, clock, c.body));
+  add('POST', '/api/attendance/range', (c) => att.markAttendanceRange(db, clock, c.body));
   add('PUT', '/api/attendance/:id', (c) => att.updateAttendance(db, clock, c.params.id, c.body));
-  add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id));
+  add('DELETE', '/api/attendance/:id', (c) => att.deleteAttendance(db, c.params.id, clock));
   add('GET', '/api/attendance-tool', (c) => att.attendanceTool(db, clock, c.query));
+  add('GET', '/api/attendance/daily', (c) => att.dailyStatus(db, clock, c.query.date));
+  add('POST', '/api/attendance/missing-alerts', (c) => att.sendMissingAlerts(db, clock, c.body?.date));
   add('POST', '/api/attendance-tool/mark', (c) => att.markBulk(db, clock, c.body));
   add('GET', '/api/reports/monthly', (c) => monthlySheet(db, clock, c.query));
 
@@ -129,6 +173,7 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/leave-policies/:id', (c) => leave.policyService.get(db, c.params.id));
   add('PUT', '/api/leave-policies/:id', (c) => leave.policyService.update(db, clock, c.params.id, c.body));
   add('POST', '/api/leave-policies/:id/submit', (c) => leave.policyService.submit(db, clock, c.params.id));
+  add('DELETE', '/api/leave-policies/:id', (c) => leave.policyService.remove(db, c.params.id));
   add('GET', '/api/leave-block-list', () => leave.blockListService.list(db));
   add('POST', '/api/leave-block-list', (c) => leave.blockListService.create(db, c.body));
   add('DELETE', '/api/leave-block-list/:id', (c) => leave.blockListService.remove(db, c.params.id));
@@ -155,48 +200,112 @@ export function buildRoutes({ db, clock }) {
   add('GET', '/api/leave-ledger', (c) => leave.ledgerRows(db, c.query));
   add('GET', '/api/outbox', () => db.prepare('SELECT * FROM email_outbox ORDER BY id DESC LIMIT 200').all());
   add('GET', '/api/notifications', () => db.prepare('SELECT * FROM notifications ORDER BY id DESC LIMIT 100').all());
+  add('POST', '/api/notifications/read-all', () => { db.prepare('UPDATE notifications SET is_read = 1 WHERE is_read = 0').run(); return { ok: true }; });
+  add('POST', '/api/notifications/:id/read', (c) => { db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(Number(c.params.id)); return { ok: true }; });
   add('GET', '/api/audit/:entity/:id', (c) => db.prepare('SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 200').all(c.params.entity, c.params.id));
 
   // ---- CSV exports (respect the same filters as the list views) ----
-  add('GET', '/api/export/monthly', (c) => {
+  add('GET', '/api/export/monthly', async (c) => {
     const sheet = monthlySheet(db, clock, c.query);
-    const cols = [{ label: 'Employee ID', value: (r) => r.employee_number }, { label: 'Name', value: (r) => r.name }];
-    sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
-    return { csv: true, filename: `monthly-${sheet.month}.csv`, body: toCsv(cols, sheet.rows) };
+    const format = normalizeFormat(c.query.format);
+    const opts = exportOptions(c.query);
+    const today = clock.today();
+    if (format === 'csv') {
+      const ar = opts.lang === 'ar';
+      const cols = [
+        { label: ar ? 'الرقم الوظيفي' : 'Employee ID', value: (r) => r.employee_number },
+        { label: ar ? 'اللقب' : 'Title', value: (r) => r.title ?? '' },
+        { label: ar ? 'الاسم' : 'Name', value: (r) => r.name },
+      ];
+      sheet.days.forEach((d, i) => cols.push({ label: d.date, value: (r) => r.cells[i].code }));
+      return {
+        csv: true, filename: `monthly-${sheet.month}.csv`,
+        body: buildCsv({ columns: cols.map((x) => ({ label: x.label })), rows: sheet.rows.map((r) => cols.map((x) => x.value(r))), opts, today }),
+      };
+    }
+    const empInfo = new Map(db.prepare('SELECT id, title, first_name, middle_name, last_name, family_name FROM employees').all().map((e) => [e.id, {
+      title: e.title ?? '',
+      name: `${e.first_name} ${e.middle_name}`.trim(),
+      surname: `${e.last_name} ${e.family_name}`.trim(),
+    }]));
+    const built = await buildExport(format, {
+      ...monthlyTable(sheet, empInfo, opts.lang), opts, today, title: `Monthly Attendance ${sheet.month}`, rtl: true, noFilter: true,
+    });
+    return { file: true, filename: `monthly-${sheet.month}.${built.ext}`, contentType: built.contentType, body: built.body };
   });
-  add('GET', '/api/export/:resource', (c) => {
+  add('GET', '/api/export/:resource', async (c) => {
     const { resource } = c.params;
     const f = c.query;
     const cols = {
       employees: [
-        { label: 'Employee ID', value: 'employee_number' }, { label: 'Name', value: 'full_name' }, { label: 'Name (AR)', value: 'full_name_ar' },
-        { label: 'Department', value: 'department_en' }, { label: 'Branch', value: 'branch_en' }, { label: 'Designation', value: 'designation_en' },
-        { label: 'Status', value: 'status' }, { label: 'Joining date', value: 'joining_date' }, { label: 'Email', value: 'email' }, { label: 'Phone', value: 'phone' },
+        { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
+        { labelEn: 'Name', labelAr: 'الاسم', value: 'full_name' }, { labelEn: 'Name (AR)', labelAr: 'الاسم بالعربية', value: 'full_name_ar' },
+        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' },
+        { labelEn: 'Status', labelAr: 'الحالة', value: 'status' }, { labelEn: 'Marital status', labelAr: 'الحالة الاجتماعية', value: 'marital_status' }, { labelEn: 'Joining date', labelAr: 'تاريخ التعيين', value: 'joining_date' }, { labelEn: 'Email', labelAr: 'البريد الإلكتروني', value: 'email' }, { labelEn: 'Phone', labelAr: 'الهاتف', value: 'phone' },
       ],
       attendance: [
-        { label: 'Date', value: 'att_date' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Department', value: 'department_en' }, { label: 'Status', value: 'status' }, { label: 'Remaining half', value: 'remaining_half_status' },
-        { label: 'Leave type', value: 'leave_type_en' }, { label: 'Late', value: (r) => (r.late_entry ? 'Yes' : '') }, { label: 'Early exit', value: (r) => (r.early_exit ? 'Yes' : '') }, { label: 'Source', value: 'source' },
+        { labelEn: 'Date', labelAr: 'التاريخ', value: 'att_date' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Department', labelAr: 'القسم', value: 'department_en' }, { labelEn: 'Status', labelAr: 'الحالة', value: 'status' },
+        { labelEn: 'Status name', labelAr: 'اسم الحالة', value: (r, ar) => STATUSES.find((s) => s.code === r.status)?.[ar ? 'ar' : 'en'] ?? r.status },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'leave_type_en' }, { labelEn: 'Late', labelAr: 'تأخير', value: (r, ar) => (r.late_entry ? (ar ? 'نعم' : 'Yes') : '') }, { labelEn: 'Early exit', labelAr: 'انصراف مبكر', value: (r, ar) => (r.early_exit ? (ar ? 'نعم' : 'Yes') : '') }, { labelEn: 'Source', labelAr: 'المصدر', value: 'source' },
       ],
       'leave-applications': [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
-        { label: 'Half day', value: (r) => (r.half_day ? r.half_day_date : '') }, { label: 'Days', value: 'total_days' },
-        { label: 'Status', value: 'status' }, { label: 'Approver', value: 'approver_name' }, { label: 'Reason', value: 'reason' },
+        { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
+        { labelEn: 'Half day', labelAr: 'نصف يوم', value: (r) => (r.half_day ? r.half_day_date : '') }, { labelEn: 'Days', labelAr: 'الأيام', value: 'total_days' },
+        { labelEn: 'Status', labelAr: 'الحالة', value: 'status' }, { labelEn: 'Approver', labelAr: 'المعتمِد', value: 'approver_name' }, { labelEn: 'Reason', labelAr: 'السبب', value: 'reason' },
       ],
       ledger: [
-        { label: 'ID', value: 'id' }, { label: 'Employee ID', value: 'employee_number' }, { label: 'Employee', value: 'employee_name' },
-        { label: 'Leave type', value: 'type_en' }, { label: 'From', value: 'from_date' }, { label: 'To', value: 'to_date' },
-        { label: 'Leaves', value: 'leaves' }, { label: 'Transaction', value: 'transaction_type' }, { label: 'Running balance', value: 'running_balance' },
+        { labelEn: 'ID', labelAr: 'الرقم', value: 'id' }, { labelEn: 'Employee ID', labelAr: 'الرقم الوظيفي', value: 'employee_number' },
+        { labelEn: 'Title', labelAr: 'اللقب', value: 'title' },
+        { labelEn: 'Employee', labelAr: 'الموظف', value: 'employee_name' },
+        { labelEn: 'Leave type', labelAr: 'نوع الإجازة', value: 'type_en' }, { labelEn: 'From', labelAr: 'من', value: 'from_date' }, { labelEn: 'To', labelAr: 'إلى', value: 'to_date' },
+        { labelEn: 'Leaves', labelAr: 'أيام الإجازة', value: 'leaves' }, { labelEn: 'Transaction', labelAr: 'نوع الحركة', value: 'transaction_type' }, { labelEn: 'Running balance', labelAr: 'الرصيد المتراكم', value: 'running_balance' },
       ],
     };
     if (!cols[resource]) throw notFound('Unknown export');
+    const format = normalizeFormat(f.format);
+    const opts = exportOptions(f);
+    const today = clock.today();
     let rows;
     if (resource === 'employees') rows = peopleService.list(db, { ...f, limit: 5000 }).rows;
     else if (resource === 'attendance') rows = att.listAttendance(db, f);
     else if (resource === 'leave-applications') rows = leave.listApplications(db, f);
     else rows = leave.ledgerRows(db, f);
-    return { csv: true, filename: `${resource}-${clock.today()}.csv`, body: toCsv(cols[resource], rows) };
+    const ar = opts.lang === 'ar';
+    const table = {
+      columns: cols[resource].map((x) => ({ label: ar ? x.labelAr : x.labelEn })),
+      rows: rows.map((r) => cols[resource].map((x) => (typeof x.value === 'function' ? x.value(r, ar) : (r[x.value] ?? '')))),
+      opts, today, title: resource,
+    };
+    if (format === 'csv') return { csv: true, filename: `${resource}-${today}.csv`, body: buildCsv(table) };
+    const built = await buildExport(format, table);
+    return { file: true, filename: `${resource}-${today}.${built.ext}`, contentType: built.contentType, body: built.body };
+  });
+  // Generic one-off tables: the on-screen table export posts its visible/selected rows here.
+  add('POST', '/api/export/table', async (c) => {
+    const b = c.body ?? {};
+    const format = normalizeFormat(b.format);
+    const columnsRaw = Array.isArray(b.columns) ? b.columns : [];
+    const rowsRaw = Array.isArray(b.rows) ? b.rows : [];
+    if (!columnsRaw.length || columnsRaw.length > 100) throw bad('A table with between 1 and 100 columns is required');
+    if (rowsRaw.length > 10000) throw bad('Too many rows to export');
+    const scalar = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : String(v ?? '').slice(0, 1000));
+    const table = {
+      columns: columnsRaw.map((label) => ({ label: String(label ?? '').slice(0, 200) })),
+      rows: rowsRaw.map((r) => columnsRaw.map((_, i) => scalar(Array.isArray(r) ? r[i] : ''))),
+      opts: exportOptions(b),
+      today: clock.today(),
+      title: String(b.line2 || 'Table').slice(0, 80),
+    };
+    if (format === 'csv') return { csv: true, filename: `table-${table.today}.csv`, body: buildCsv(table) };
+    const built = await buildExport(format, table);
+    return { file: true, filename: `table-${table.today}.${built.ext}`, contentType: built.contentType, body: built.body };
   });
   return routes;
 }

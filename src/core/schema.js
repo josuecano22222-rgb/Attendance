@@ -7,37 +7,6 @@ CREATE TABLE settings (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE branches (
-  id INTEGER PRIMARY KEY,
-  name_en TEXT NOT NULL UNIQUE,
-  name_ar TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE designations (
-  id INTEGER PRIMARY KEY,
-  name_en TEXT NOT NULL UNIQUE,
-  name_ar TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE holiday_lists (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  from_date TEXT NOT NULL,
-  to_date TEXT NOT NULL,
-  weekly_off TEXT NOT NULL DEFAULT '[]',
-  CHECK (from_date <= to_date)
-);
-
-CREATE TABLE holidays (
-  id INTEGER PRIMARY KEY,
-  holiday_list_id INTEGER NOT NULL REFERENCES holiday_lists(id) ON DELETE CASCADE,
-  holiday_date TEXT NOT NULL,
-  description_en TEXT NOT NULL,
-  description_ar TEXT NOT NULL DEFAULT '',
-  is_optional INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (holiday_list_id, holiday_date)
-);
-
 CREATE TABLE departments (
   id INTEGER PRIMARY KEY,
   name_en TEXT NOT NULL UNIQUE,
@@ -58,11 +27,8 @@ CREATE TABLE employees (
   full_name_ar TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active','Inactive','Suspended','On Notice','Left')),
   department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
-  branch_id INTEGER REFERENCES branches(id) ON DELETE SET NULL,
-  designation_id INTEGER REFERENCES designations(id) ON DELETE SET NULL,
   reports_to_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
   leave_approver_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
-  holiday_list_id INTEGER REFERENCES holiday_lists(id) ON DELETE SET NULL,
   joining_date TEXT NOT NULL,
   relieving_date TEXT,
   device_id TEXT NOT NULL DEFAULT '',
@@ -87,7 +53,6 @@ CREATE TABLE leave_types (
   is_lwp INTEGER NOT NULL DEFAULT 0,
   is_optional INTEGER NOT NULL DEFAULT 0,
   is_compensatory INTEGER NOT NULL DEFAULT 0,
-  include_holidays INTEGER NOT NULL DEFAULT 0,
   allow_negative INTEGER NOT NULL DEFAULT 0,
   allow_half_day INTEGER NOT NULL DEFAULT 1,
   carry_forward INTEGER NOT NULL DEFAULT 0,
@@ -213,6 +178,21 @@ CREATE TABLE attendance (
 );
 CREATE INDEX idx_attendance_date ON attendance(att_date);
 
+CREATE TABLE employee_recurring_offs (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('weekly', 'interval', 'nth')),
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+  interval_weeks INTEGER NOT NULL DEFAULT 1 CHECK (interval_weeks BETWEEN 1 AND 12),
+  anchor_date TEXT,
+  nth INTEGER,
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_employee_recurring_offs_employee ON employee_recurring_offs(employee_id);
 CREATE TABLE audit_log (
   id INTEGER PRIMARY KEY,
   entity TEXT NOT NULL,
@@ -256,9 +236,143 @@ INSERT INTO settings (key, value) VALUES
   ('employee_series_prefix', 'EMP-'),
   ('employee_series_next', '1'),
   ('attendance_backdated_days', '31'),
+  ('attendance_tracking_start', ''),
   ('attendance_future_allowed', '0'),
   ('leave_prohibit_self_approval', '1'),
   ('leave_backdated_days', ''),
   ('leave_approver_required', '1');
+`,
+// v2: marital status, restricted leave types and married policy amounts, plus the ten
+// attendance codes. Attendance is rebuilt because SQLite cannot alter a CHECK constraint;
+// old status names in existing rows are converted to codes (Present→P, Absent→A,
+// Half Day→HA, Work From Home→FP, On Leave→LV / HP for a leave half-day record).
+`
+ALTER TABLE employees ADD COLUMN marital_status TEXT NOT NULL DEFAULT ''
+  CHECK (marital_status IN ('', 'Single', 'Married'));
+ALTER TABLE leave_types ADD COLUMN marital_eligibility TEXT NOT NULL DEFAULT 'Any'
+  CHECK (marital_eligibility IN ('Any', 'Single', 'Married'));
+ALTER TABLE leave_policy_rows ADD COLUMN annual_allocation_married REAL
+  CHECK (annual_allocation_married IS NULL OR annual_allocation_married >= 0);
+
+CREATE TABLE attendance_new (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  att_date TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  remaining_half_status TEXT CHECK (remaining_half_status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  leave_type_id INTEGER REFERENCES leave_types(id) ON DELETE SET NULL,
+  leave_application_id INTEGER REFERENCES leave_applications(id) ON DELETE SET NULL,
+  prev_status TEXT CHECK (prev_status IN ('P','L','A','FP','HA','HP','LV','S','TA','TC')),
+  prev_remaining_status TEXT,
+  prev_source TEXT,
+  in_time TEXT,
+  out_time TEXT,
+  working_hours REAL NOT NULL DEFAULT 0,
+  late_entry INTEGER NOT NULL DEFAULT 0,
+  early_exit INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'Manual' CHECK (source IN ('Manual','Tool','Auto Check-in','Leave','Attendance Request')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (employee_id, att_date)
+);
+INSERT INTO attendance_new (id, employee_id, att_date, status, remaining_half_status, leave_type_id, leave_application_id,
+    prev_status, prev_remaining_status, prev_source, in_time, out_time, working_hours, late_entry, early_exit,
+    notes, source, created_at, updated_at)
+SELECT id, employee_id, att_date,
+  CASE status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Half Day' THEN CASE WHEN leave_application_id IS NOT NULL THEN 'HP' ELSE 'HA' END
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE status END,
+  CASE remaining_half_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE remaining_half_status END,
+  leave_type_id, leave_application_id,
+  CASE prev_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Half Day' THEN 'HA'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE prev_status END,
+  CASE prev_remaining_status
+    WHEN 'Present' THEN 'P'
+    WHEN 'Absent' THEN 'A'
+    WHEN 'Work From Home' THEN 'FP'
+    WHEN 'On Leave' THEN 'LV'
+    ELSE prev_remaining_status END,
+  prev_source, in_time, out_time, working_hours, late_entry, early_exit,
+  notes, source, created_at, updated_at
+FROM attendance;
+DROP TABLE attendance;
+ALTER TABLE attendance_new RENAME TO attendance;
+CREATE INDEX idx_attendance_date ON attendance(att_date);
+`,
+// v3: a leave type's audience, structured explicitly. A type may be assigned to specific
+// employees and/or departments (join tables, so referential integrity is enforced by the
+// database) in addition to the marital-status eligibility added in v2. An empty list means
+// "no restriction on that dimension"; restrictions that are set must all be met.
+`
+CREATE TABLE leave_type_employees (
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  PRIMARY KEY (leave_type_id, employee_id)
+);
+CREATE INDEX idx_leave_type_employees_employee ON leave_type_employees(employee_id);
+CREATE TABLE leave_type_departments (
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  department_id INTEGER NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+  PRIMARY KEY (leave_type_id, department_id)
+);
+CREATE INDEX idx_leave_type_departments_department ON leave_type_departments(department_id);
+`,
+// v4: holidays are removed from the application entirely. Existing databases lose the
+// holiday tables and the holiday-related columns; fresh databases never get them (the v1
+// definitions above no longer include them), so every step is conditional.
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  if (hasColumn('employees', 'holiday_list_id')) db.exec('ALTER TABLE employees DROP COLUMN holiday_list_id');
+  if (hasColumn('leave_types', 'include_holidays')) db.exec('ALTER TABLE leave_types DROP COLUMN include_holidays');
+  db.exec('DROP TABLE IF EXISTS holidays');
+  db.exec('DROP TABLE IF EXISTS holiday_lists');
+},
+// v5: branches and job titles/designations are removed from the application entirely.
+// Existing databases lose the employee branch/designation columns and both master
+// tables (all other data is kept); fresh databases never get them (the v1 definitions
+// above no longer include them), so every step is conditional. An employee's primary
+// identifier is now the Title (اللقب); first/middle/last/family names form the full name.
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  if (hasColumn('employees', 'branch_id')) db.exec('ALTER TABLE employees DROP COLUMN branch_id');
+  if (hasColumn('employees', 'designation_id')) db.exec('ALTER TABLE employees DROP COLUMN designation_id');
+  db.exec('DROP TABLE IF EXISTS branches');
+  db.exec('DROP TABLE IF EXISTS designations');
+},
+// v6: per-employee recurring day-off rules (weekly days, every-N-weeks series and
+// monthly nth-weekday patterns). Fresh databases already have the table from v1.
+`
+CREATE TABLE IF NOT EXISTS employee_recurring_offs (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('weekly', 'interval', 'nth')),
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+  interval_weeks INTEGER NOT NULL DEFAULT 1 CHECK (interval_weeks BETWEEN 1 AND 12),
+  anchor_date TEXT,
+  nth INTEGER,
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_employee_recurring_offs_employee ON employee_recurring_offs(employee_id);
 `,
 ];
