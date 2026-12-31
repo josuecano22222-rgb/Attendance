@@ -1,4 +1,4 @@
-import { S, $, $$, t, esc, num, fmtDate, pick, empLabel, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic, confirmAction, cappedNotice, sourceText, crumbLink } from './core.js';
+import { S, $, $$, t, esc, num, fmtDate, pick, empLabel, empName, deptName, norm, get, post, put, del, refresh, toast, fail, modal, formValues, opts, field, empty, head, exportLink, chip, statusText, wkName, addDay, qs, ic, confirmAction, cappedNotice, sourceText, crumbLink, segbar } from './core.js';
 import { catalogue, attInfo, attBadge, attOptions, attLegend } from './statuses.js';
 
 // Codes a person can set by hand. LV is written only by approved leave.
@@ -34,7 +34,7 @@ export async function pageAttendance(m, q) {
       <button class="btn" id="apply-f">${esc(t('filter'))}</button>
     </div>` +
     `<details class="card guide"><summary><strong>${esc(t('statusGuide'))}</strong> <span class="muted small">${esc(t('statusGuideHint'))}</span></summary>${attLegend()}</details>` +
-    (rows.length ? `<div class="table-wrap" data-api="/attendance" data-tt-noexport><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('employeeId'))}</th><th>${esc(t('title'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('status'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('flags'))}</th><th>${esc(t('source'))}</th><th></th></tr></thead><tbody>
+    (rows.length ? `<div class="table-wrap scroll-lg" data-api="/attendance" data-tt-noexport><table><thead><tr><th>${esc(t('date'))}</th><th>${esc(t('employeeId'))}</th><th>${esc(t('title'))}</th><th>${esc(t('employee'))}</th><th>${esc(t('status'))}</th><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('flags'))}</th><th>${esc(t('source'))}</th><th></th></tr></thead><tbody>
       ${rows.map((r) => `<tr data-id="${r.id}"><td class="num">${fmtDate(r.att_date)}</td><td class="num">${esc(r.employee_number)}</td><td>${r.title ? esc(r.title) : '<span class="muted">—</span>'}</td><td><a href="#/employees/${r.employee_id}">${esc(empName(r))}</a></td><td>${attBadge(r.status, { compact: true })}</td><td>${r.leave_type_en ? `<span class="swatch" style="background:${esc(r.leave_color)}"></span>${esc(r.leave_type_en)}` : ''}</td><td>${r.late_entry ? `<span class="chip st-warn">${esc(t('lateEntry'))}</span> ` : ''}${r.early_exit ? `<span class="chip st-warn">${esc(t('earlyExit'))}</span>` : ''}</td><td class="small">${esc(sourceText(r.source))}</td><td class="actions">${r.leave_application_id ? `<a href="#/leave?id=${r.leave_application_id}">#${r.leave_application_id}</a>` : `<button class="btn sm" data-edit="${r.id}">${esc(t('edit'))}</button> <button class="btn sm danger" data-del="${r.id}">${esc(t('delete'))}</button>`}</td></tr>`).join('')}
     </tbody></table></div>` : filtered
       ? empty(t('noMatchingRecords'), t('filteredEmptyHint'), `<div class="cta"><a class="btn" href="#/attendance">${esc(t('resetFilters'))}</a></div>`)
@@ -249,20 +249,22 @@ export async function pageMonthly(m, q) {
   // Each cell takes its colour from the status catalogue; WO and '-' keep neutral styles, future days stay blank.
   const cellStyle = (c) => { if (!c) return ''; const i = attInfo(c); return i ? ` cell-att" style="--c:${esc(i.color)}` : (c === '-' ? ' code-dash' : ' code-WO'); };
   const tot = sheet.totals;
+  const mixParts = catalogue().map((x) => ({ code: x.code, label: S.lang === 'ar' ? x.ar : x.en, value: tot[x.code] ?? 0, color: x.color })).filter((x) => x.value > 0);
+  const strip = sheet.rows.length ? `<div class="card sheet-strip"><h2 style="margin:0">${esc(t('monthMix'))}</h2>${segbar(mixParts, t('monthMix'))}<div class="ss-legend">${mixParts.map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${num(x.value)}</span>`).join('')}${tot.WO ? `<span class="tot" style="--c:var(--muted)"><b>WO</b> ${num(tot.WO)}</span>` : ''}</div></div>` : '';
   m.innerHTML = head(t('monthlySheet'), crumbLink(t('reports'), '#/reports'), `${exportLink('monthly', f, `${t('monthlySheet')} — ${f.month}`)}`) +
     `<div class="filters">
       ${field(t('monthLbl'), `<input type="month" id="mm" value="${esc(f.month)}">`)}
       ${field(t('department'), `<select id="md">${opts(S.meta.departments, 'id', deptName, f.departmentId, t('allDepartments'))}</select>`)}
       <button class="btn" id="mf">${esc(t('filter'))}</button>
     </div>
+    ${strip}
     <div class="legend sheet-legend" style="margin-bottom:10px">
       ${catalogue().map((x) => `<span title="${esc(x.hint)}"><i style="background:${esc(x.color)}"></i><b>${esc(x.code)}</b> ${esc(x.en)} · <span lang="ar">${esc(x.ar)}</span></span>`).join('')}
       <span><i style="background:var(--surface-2)"></i>WO</span><span>- ${esc(t('unmarkedLegend'))}</span>
     </div>
-    ${sheet.rows.length ? `<div class="table-wrap sheet"><table><thead><tr><th class="sticky-col-title">${esc(t('title'))}</th><th class="sticky-col-name">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
+    ${sheet.rows.length ? `<div class="table-wrap sheet scroll-lg"><table><thead><tr><th class="sticky-col-title">${esc(t('title'))}</th><th class="sticky-col-name">${esc(t('employee'))}</th>${sheet.days.map((d) => `<th class="num c">${d.date.slice(8)}<div class="small">${esc(wkName(d.weekday).slice(0, 2))}</div></th>`).join('')}</tr></thead><tbody>
       ${sheet.rows.map((r) => `<tr><td class="sticky-col-title">${r.title ? esc(r.title) : '<span class="muted">—</span>'}</td><td class="sticky-col-name" style="white-space:nowrap"><a href="#/employees/${r.id}">${esc(r.name)}</a> <span class="muted small">${esc(r.employee_number)}</span></td>${r.cells.map((c) => `<td class="c${cellStyle(c.code)}" title="${esc(c.date)}">${c.attendanceId ? `<a href="#/attendance?from=${c.date}&to=${c.date}" style="color:inherit">${esc(c.code)}</a>` : esc(c.code)}</td>`).join('')}</tr>`).join('')}
-      <tr><td class="sticky-col-title"></td><td class="sticky-col-name"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr>
-    </tbody></table></div>` : empty(t('noEmployees'))}`;
+    </tbody><tfoot><tr><td class="sticky-col-title"></td><td class="sticky-col-name"><strong>${esc(t('totals'))}</strong></td><td colspan="${sheet.days.length}" class="small totals">${catalogue().map((x) => `<span class="tot" style="--c:${esc(x.color)}"><b>${esc(x.code)}</b> ${tot[x.code] ?? 0}</span>`).join('')} · WO ${tot.WO} · ${esc(t('lateEntry'))}: ${tot.late ?? 0} · ${esc(t('earlyExit'))}: ${tot.early}</td></tr></tfoot></table></div>` : empty(t('noEmployees'))}`;
   $('#mf').onclick = () => { location.hash = '#/reports/monthly?' + qs({ month: $('#mm').value, departmentId: $('#md').value }); };
 }
 

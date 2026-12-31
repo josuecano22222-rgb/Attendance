@@ -3,12 +3,16 @@ import { getAllSettings, setSetting, resetDatabase } from '../services/common.js
 import { peopleService } from '../services/people.js';
 import * as leave from '../services/leave.js';
 import * as att from '../services/attendance.js';
-import { monthlySheet, dashboard } from '../services/reports.js';
+import { monthlySheet, dashboard, insights } from '../services/reports.js';
 import { buildCsv, buildExport, normalizeFormat, exportOptions, monthlyTable } from '../services/export.js';
 import { seedDemo, hasData } from '../services/seed.js';
 import { createBackupBuffer, restoreBackup } from '../services/backup.js';
 import { parseImportFile, previewEmployees, commitEmployees, previewDepartments, commitDepartments, importTemplate } from '../services/import.js';
 import { dayOffService, employeeDayOffs, previewRange } from '../services/dayoffs.js';
+import {
+  employeeLeaveSettings, upsertEntitlement, removeEntitlement,
+  leavePatternService, previewPlannedLeave, scanCompCredits, removeCompCredit,
+} from '../services/leavesettings.js';
 import { STATUSES } from '../core/statuses.js';
 
 const SETTING_KEYS = {
@@ -108,6 +112,7 @@ export function buildRoutes({ db, clock }) {
 
   // ---- dashboard ----
   add('GET', '/api/dashboard', () => dashboard(db, clock));
+  add('GET', '/api/reports/insights', () => insights(db, clock));
 
   // ---- employees ----
   add('GET', '/api/employees', (c) => peopleService.list(db, c.query));
@@ -148,6 +153,17 @@ export function buildRoutes({ db, clock }) {
   add('PUT', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.update(db, c.params.id, c.params.ruleId, c.body));
   add('DELETE', '/api/employees/:id/day-offs/:ruleId', (c) => dayOffService.remove(db, c.params.id, c.params.ruleId));
   add('GET', '/api/employees/:id/day-offs/preview', (c) => previewRange(db, c.params.id, c.query.from, c.query.to));
+
+  // ---- per-employee leave settings: entitlements, planned-leave patterns, compensatory credits ----
+  add('GET', '/api/employees/:id/leave-settings', (c) => employeeLeaveSettings(db, clock, c.params.id));
+  add('PUT', '/api/employees/:id/leave-settings/entitlements', (c) => upsertEntitlement(db, clock, c.params.id, c.body.leaveTypeId, c.body));
+  add('DELETE', '/api/employees/:id/leave-settings/entitlements/:entitlementId', (c) => removeEntitlement(db, clock, c.params.id, c.params.entitlementId));
+  add('GET', '/api/employees/:id/leave-settings/patterns/preview', (c) => previewPlannedLeave(db, c.params.id, c.query.from, c.query.to));
+  add('POST', '/api/employees/:id/leave-settings/patterns', (c) => leavePatternService.create(db, clock, c.params.id, c.body));
+  add('PUT', '/api/employees/:id/leave-settings/patterns/:patternId', (c) => leavePatternService.update(db, clock, c.params.id, c.params.patternId, c.body));
+  add('DELETE', '/api/employees/:id/leave-settings/patterns/:patternId', (c) => leavePatternService.remove(db, clock, c.params.id, c.params.patternId));
+  add('POST', '/api/employees/:id/leave-settings/comp-scan', (c) => scanCompCredits(db, clock, c.params.id, c.body ?? {}));
+  add('DELETE', '/api/employees/:id/leave-settings/credits/:creditId', (c) => removeCompCredit(db, clock, c.params.id, c.params.creditId));
 
   // ---- attendance ----
   add('GET', '/api/attendance', (c) => att.listAttendance(db, c.query));

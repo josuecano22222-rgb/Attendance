@@ -400,3 +400,132 @@ input[type="checkbox"], input[type="radio"] { height: auto; }
 .do-cal .cal-past { opacity: .4; }
 .do-cal .cal-off { background: var(--accent); color: #fff; font-weight: 700; opacity: 1; }
 .do-cal .cal-today { box-shadow: inset 0 0 0 2px var(--text); }
+
+/* ---------- independent scroll regions & custom scrollbars ----------
+   Data sections scroll on their own (page stays put); sticky headers,
+   optional frozen first column, sticky footer totals. */
+.table-wrap { max-height: min(68vh, 740px); }
+.table-wrap.scroll-sm, .scroll-sm { max-height: 300px; }
+.table-wrap.scroll-md, .scroll-md { max-height: 460px; }
+.table-wrap.scroll-lg, .scroll-lg { max-height: calc(100vh - 238px); }
+.scroll-y { overflow-y: auto; }
+.scroll-x { overflow-x: auto; }
+.scroll-both { overflow: auto; }
+.table-wrap th { z-index: 3; }
+.table-wrap tfoot td { position: sticky; bottom: 0; z-index: 3; background: var(--surface-2); border-top: 2px solid var(--border); border-bottom: none; }
+.table-wrap.freeze-1 td:first-child, .table-wrap.freeze-1 th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
+.table-wrap.freeze-1 th:first-child { background: var(--surface-2); z-index: 4; }
+.table-wrap.freeze-1 tfoot td:first-child { background: var(--surface-2); z-index: 4; }
+.table-wrap thead th { box-shadow: 0 1px 0 var(--border); }
+
+main#main, aside.side, .table-wrap, .scroll-y, .scroll-both, .kcol, .combo-list,
+.tt-colmenu-list, .scope-picker, .dialog .body, .palette-list, .do-cal, .chat-log {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+main#main::-webkit-scrollbar, aside.side::-webkit-scrollbar, .table-wrap::-webkit-scrollbar,
+.scroll-y::-webkit-scrollbar, .scroll-both::-webkit-scrollbar, .kcol::-webkit-scrollbar,
+.combo-list::-webkit-scrollbar, .tt-colmenu-list::-webkit-scrollbar, .scope-picker::-webkit-scrollbar,
+.dialog .body::-webkit-scrollbar, .palette-list::-webkit-scrollbar { width: 10px; height: 10px; }
+main#main::-webkit-scrollbar-thumb, aside.side::-webkit-scrollbar-thumb, .table-wrap::-webkit-scrollbar-thumb,
+.scroll-y::-webkit-scrollbar-thumb, .scroll-both::-webkit-scrollbar-thumb, .kcol::-webkit-scrollbar-thumb,
+.combo-list::-webkit-scrollbar-thumb, .tt-colmenu-list::-webkit-scrollbar-thumb, .scope-picker::-webkit-scrollbar-thumb,
+.dialog .body::-webkit-scrollbar-thumb, .palette-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+  border-radius: 99px; border: 2px solid transparent; background-clip: padding-box;
+}
+main#main::-webkit-scrollbar-thumb:hover, aside.side::-webkit-scrollbar-thumb:hover, .table-wrap::-webkit-scrollbar-thumb:hover,
+.scroll-y::-webkit-scrollbar-thumb:hover, .scroll-both::-webkit-scrollbar-thumb:hover, .kcol::-webkit-scrollbar-thumb:hover,
+.combo-list::-webkit-scrollbar-thumb:hover, .tt-colmenu-list::-webkit-scrollbar-thumb:hover, .scope-picker::-webkit-scrollbar-thumb:hover,
+.dialog .body::-webkit-scrollbar-thumb:hover, .palette-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 68%, transparent); background-clip: padding-box;
+}
+main#main::-webkit-scrollbar-track, aside.side::-webkit-scrollbar-track, .table-wrap::-webkit-scrollbar-track,
+.scroll-y::-webkit-scrollbar-track, .scroll-both::-webkit-scrollbar-track, .kcol::-webkit-scrollbar-track,
+.combo-list::-webkit-scrollbar-track, .tt-colmenu-list::-webkit-scrollbar-track, .scope-picker::-webkit-scrollbar-track,
+.dialog .body::-webkit-scrollbar-track, .palette-list::-webkit-scrollbar-track { background: transparent; }
+.table-wrap { scrollbar-gutter: stable; }
+
+/* kanban columns scroll independently, headers stay put */
+.kcol { max-height: calc(100vh - 272px); overflow-y: auto; }
+.kcol h3 { position: sticky; top: -10px; z-index: 1; background: var(--surface-2); padding: 6px 2px 8px; margin: 2px 2px 6px; }
+
+/* ---------- KPI cards & chart cards (dashboard infographics) ---------- */
+.kpi2 { display: flex; flex-direction: column; gap: 2px; color: inherit; }
+.kpi2:hover { text-decoration: none; }
+.kpi2 .k-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.kpi2 .k-ic { width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--c, var(--accent)) 13%, transparent); color: var(--c, var(--accent)); }
+.kpi2 .k-ic .ic { width: 18px; height: 18px; }
+.kpi2 .k-val { font-size: 27px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kpi2 .k-lab { color: var(--muted); font-size: 12px; font-weight: 600; }
+.kpi2 .k-sub { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: auto; padding-top: 6px; }
+.kpi2 .k-spark { margin-top: 6px; }
+.delta { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.delta.good { color: var(--present); background: color-mix(in srgb, var(--present) 13%, transparent); }
+.delta.bad { color: var(--absent); background: color-mix(in srgb, var(--absent) 12%, transparent); }
+.delta.flat { color: var(--muted); background: var(--surface-2); }
+
+.chart-card .chart-sub { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
+.chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.chart { display: block; }
+.chart .chart-grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 4; opacity: .8; }
+.chart .chart-axis { fill: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.chart .chart-weekend { fill: var(--surface-2); opacity: .65; }
+.donut-box { position: relative; flex: none; margin-inline: auto; }
+.donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.donut-center .dc-top { font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.donut-center .dc-bot { font-size: 11px; color: var(--muted); font-weight: 600; }
+.gauge-box { position: relative; flex: none; margin-inline-start: auto; }
+.gauge-center { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-weight: 800; pointer-events: none; }
+.donut-flex { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.donut-flex .chart-legend { flex: 1; min-width: 170px; display: grid; gap: 6px; }
+.chart-legend .li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.chart-legend .li i { width: 11px; height: 11px; border-radius: 3.5px; flex: none; }
+.chart-legend .li b { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.chart-legend .li .pct { color: var(--muted); font-size: 12px; min-width: 38px; text-align: end; }
+
+.segbar { display: flex; height: 14px; border-radius: 99px; overflow: hidden; background: var(--surface-2); }
+.segbar > i { display: block; height: 100%; min-width: 2px; }
+.segbar-empty { height: 14px; }
+
+.hbar { height: 9px; }
+.hbar > div { transition: width .5s ease; border-radius: 6px; }
+.hbar-lg { height: 12px; }
+.hbar-dual { position: relative; height: 12px; border-radius: 7px; background: var(--surface-2); overflow: hidden; }
+.hbar-dual .hd-used { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 7px; transition: width .5s ease; }
+
+.mini-list { display: grid; gap: 2px; }
+.mini-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+.mini-row:hover { background: var(--surface-2); }
+.mini-row .mr-main { flex: 1; min-width: 0; }
+.mini-row .mr-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-row .mr-sub { font-size: 12px; color: var(--muted); }
+.mini-row .mr-val { font-variant-numeric: tabular-nums; font-weight: 800; }
+
+.dash-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
+@media (max-width: 900px) { .dash-grid { grid-template-columns: 1fr; } }
+
+/* monthly sheet summary strip */
+.sheet-strip { display: grid; gap: 8px; margin-bottom: 12px; }
+.sheet-strip .ss-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.sheet-strip .ss-legend .tot { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--ink); }
+.sheet-strip .ss-legend .tot b { color: var(--c); font-family: ui-monospace, monospace; }
+.sheet tfoot .sticky-col-title, .sheet tfoot .sticky-col-name { z-index: 4; background: var(--surface-2); }
+
+/* ---------- fixed shell chrome: pinned title + pinned filter/tool bars ----------
+   Sidebar and topbar already live outside the main scroller; the page title
+   (page-head) and every filter/toolbar stick at the top and only the content
+   below them scrolls. --ph = measured page-head height (app.js). */
+.page-head { position: sticky; top: -16px; z-index: 30; margin: -16px -20px 10px; padding: 16px 20px 9px; background: var(--bg); border-bottom: 1px solid var(--border); }
+main#main .filters, main#main .tt-bar, main#main .tt-sel, main#main .emp-tools {
+  position: sticky; top: var(--ph, 0px); z-index: 25;
+}
+main#main .filters { background: var(--bg); padding-top: 8px; padding-bottom: 8px; }
+main#main .tt-bar { background: var(--bg); padding-top: 6px; padding-bottom: 6px; margin-top: 0; }
+main#main .emp-tools { background: var(--bg); }
+.dialog { --ph: 0px; }
+/* monthly sheet with selection column: frozen offsets shift by the checkbox column */
+.sheet.tt-sheet-sel .sticky-col-title { left: 40px; }
+.sheet.tt-sheet-sel .sticky-col-name { left: 150px; }
+.sheet.tt-sheet-sel .tt-select { min-width: 40px; }

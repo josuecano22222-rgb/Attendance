@@ -300,10 +300,27 @@ async function route() {
     if (!handler) { main.innerHTML = empty(t('pageNotFound')); return; }
     await handler(main, query, parts);
     enhanceTables(main);
+    pinShellBars(main);
   } catch (e) {
     main.innerHTML = `<div class="notice err" role="alert">${esc(e.message)}</div>`;
   }
   loadNotifCount();
+}
+
+/** Pins the shell stack: page title first, then filter/tool bars stacked beneath it,
+ *  each offset by the measured heights above — so nothing overlaps while scrolling. */
+function pinShellBars(main) {
+  if (!main) return;
+  const ph = main.querySelector('.page-head');
+  let y = ph ? ph.offsetHeight : 0;
+  main.style.setProperty('--ph', `${y}px`);
+  main.querySelectorAll(':scope > .filters, :scope > .emp-tools, :scope > .tt-bar').forEach((b) => {
+    b.style.top = `${y}px`;
+    const mb = parseFloat(getComputedStyle(b).marginBottom) || 0;
+    y += b.offsetHeight + mb;
+  });
+  const sel = main.querySelector(':scope > .tt-sel');
+  if (sel) sel.style.top = `${y}px`;
 }
 
 async function boot() {
@@ -312,6 +329,8 @@ async function boot() {
   S.lang = S.settings.language === 'ar' ? 'ar' : 'en';
   renderShell();
   window.addEventListener('hashchange', route);
+  let rsT = null;
+  window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => pinShellBars($('#main')), 150); });
   window.addEventListener('app:refresh', route);
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }

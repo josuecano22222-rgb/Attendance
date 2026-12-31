@@ -375,4 +375,70 @@ CREATE TABLE IF NOT EXISTS employee_recurring_offs (
 );
 CREATE INDEX IF NOT EXISTS idx_employee_recurring_offs_employee ON employee_recurring_offs(employee_id);
 `,
+// v7: per-employee leave setup — entitlement rules (annual days per leave type with
+// accrual mode and carry-over cap), recurring planned-leave patterns (yearly ranges,
+// yearly nth-weekday, every-N-months), and compensatory credits earned by working on
+// scheduled leave / planned-leave / recurring day-off dates. Leave applications gain
+// an optional link to the comp credit that funds them.
+(db) => {
+  const hasColumn = (table, column) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((r) => r.name === column);
+  db.exec(`
+CREATE TABLE IF NOT EXISTS employee_leave_entitlements (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  days_per_year REAL NOT NULL CHECK (days_per_year >= 0),
+  accrual_mode TEXT NOT NULL DEFAULT 'upfront' CHECK (accrual_mode IN ('upfront', 'monthly')),
+  carryover_days REAL NOT NULL DEFAULT 0 CHECK (carryover_days >= 0),
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (employee_id, leave_type_id)
+);
+CREATE INDEX IF NOT EXISTS idx_emp_leave_entitlements_employee ON employee_leave_entitlements(employee_id);
+CREATE TABLE IF NOT EXISTS employee_leave_patterns (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('yearly_range', 'nth_yearly', 'every_months')),
+  month INTEGER,
+  start_day INTEGER,
+  nth INTEGER,
+  weekday INTEGER,
+  duration_days INTEGER NOT NULL DEFAULT 1 CHECK (duration_days BETWEEN 1 AND 30),
+  interval_months INTEGER,
+  anchor_date TEXT,
+  valid_from TEXT,
+  valid_until TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_emp_leave_patterns_employee ON employee_leave_patterns(employee_id);
+CREATE TABLE IF NOT EXISTS employee_comp_credits (
+  id INTEGER PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  earned_date TEXT NOT NULL,
+  days REAL NOT NULL CHECK (days > 0),
+  source TEXT NOT NULL CHECK (source IN ('on_leave', 'on_planned', 'on_dayoff')),
+  leave_type_id INTEGER REFERENCES leave_types(id) ON DELETE SET NULL,
+  application_id INTEGER REFERENCES leave_applications(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT '',
+  used_application_id INTEGER REFERENCES leave_applications(id) ON DELETE SET NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (employee_id, earned_date)
+);
+CREATE INDEX IF NOT EXISTS idx_emp_comp_credits_employee ON employee_comp_credits(employee_id);
+`);
+  if (!hasColumn('employee_leave_patterns', 'anchor_date')) {
+    db.exec('ALTER TABLE employee_leave_patterns ADD COLUMN anchor_date TEXT');
+  }
+  if (!hasColumn('leave_applications', 'comp_credit_id')) {
+    db.exec('ALTER TABLE leave_applications ADD COLUMN comp_credit_id INTEGER REFERENCES employee_comp_credits(id) ON DELETE SET NULL');
+  }
+},
 ];

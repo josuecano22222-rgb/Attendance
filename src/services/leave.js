@@ -439,6 +439,13 @@ export function validateApplication(db, clock, input, mode = 'submit') {
     errors.push(`Only the assigned approver (${who}) can decide this application`);
   }
 
+  let compCredit = null;
+  if (input.compCreditId) {
+    compCredit = db.prepare('SELECT * FROM employee_comp_credits WHERE id = ?').get(Number(input.compCreditId));
+    if (!compCredit || compCredit.employee_id !== emp.id) errors.push('Compensatory credit not found for this employee');
+    else if (compCredit.used_application_id) errors.push('This compensatory credit was already used');
+    else if (calc.days > compCredit.days) errors.push(`Compensatory credit covers ${compCredit.days} day(s); this leave needs ${calc.days}`);
+  }
   const balanceBefore = ledgerBalance(db, emp.id, type.id);
   const pending = pendingDays(db, emp.id, type.id, Number(input.id ?? 0));
   const periods = periodBalances(db, emp.id, type.id, { excludeApplicationId: Number(input.id ?? 0) });
@@ -452,7 +459,7 @@ export function validateApplication(db, clock, input, mode = 'submit') {
     else uncovered.push(day.date);
   }
   const periodChecks = periods.map((p) => ({ ...p, requested: roundDays(requestedByAlloc.get(p.allocationId) ?? 0) }));
-  if (!type.is_lwp && !type.allow_negative) {
+  if (!type.is_lwp && !type.allow_negative && !compCredit) {
     if (uncovered.length) {
       const msg = `No ${type.name_en} allocation covers ${uncovered[0]}${uncovered.length > 1 ? ` (${uncovered.length} day(s) uncovered)` : ''} for this leave`;
       if (mode === 'approve') errors.push(msg);
@@ -550,11 +557,11 @@ export function submitLeave(db, clock, input) {
     const r = db
       .prepare(
         `INSERT INTO leave_applications (employee_id, leave_type_id, from_date, to_date, half_day, half_day_date, total_days,
-           reason, approver_id, status, posting_date, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,'Open',?,?,?)`,
+           reason, approver_id, comp_credit_id, status, posting_date, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,'Open',?,?,?)`,
       )
       .run(v.emp.id, v.type.id, input.fromDate, input.toDate, input.halfDay ? 1 : 0, halfDate, v.calc.days,
-        String(input.reason ?? '').slice(0, 500), v.approverId, clock.today(), now, now);
+        String(input.reason ?? '').slice(0, 500), v.approverId, input.compCreditId ? Number(input.compCreditId) : null, clock.today(), now, now);
     const id = Number(r.lastInsertRowid);
     audit(db, 'leave_application', id, 'submit', { employee: v.emp.id, days: v.calc.days });
     const app = getApplication(db, id);
@@ -585,10 +592,10 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
     assertDecidable(db, app, Number(approverId));
     const emp = getEmployee(db, app.employee_id);
     const type = getLeaveType(db, app.leave_type_id);
-    const v = validateApplication(db, clock, { ...app, employeeId: app.employee_id, leaveTypeId: app.leave_type_id, halfDay: !!app.half_day, halfDayDate: app.half_day_date, fromDate: app.from_date, toDate: app.to_date, id: app.id, approverId }, 'approve');
+    const v = validateApplication(db, clock, { ...app, employeeId: app.employee_id, leaveTypeId: app.leave_type_id, halfDay: !!app.half_day, halfDayDate: app.half_day_date, fromDate: app.from_date, toDate: app.to_date, id: app.id, approverId, compCreditId: app.comp_credit_id ?? null }, 'approve');
     if (v.errors.length) throw conflict(v.errors[0], v.errors);
     const balance = ledgerBalance(db, emp.id, type.id);
-    if (!type.is_lwp && !type.allow_negative && balance < app.total_days) {
+    if (!app.comp_credit_id && !type.is_lwp && !type.allow_negative && balance < app.total_days) {
       throw conflict(`Insufficient balance: ${balance} day(s) available, ${app.total_days} requested`, { balance, requested: app.total_days });
     }
     const now = new Date().toISOString();
@@ -603,17 +610,23 @@ export function approveLeave(db, clock, id, { approverId, note = '' }) {
       else segments.push({ key, from: day.date, to: day.date, days: day.value });
     }
     if (!segments.length) segments.push({ key: 0, from: app.from_date, to: app.to_date, days: app.total_days });
-    for (const seg of segments) {
-      db.prepare(
-        `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
-         VALUES (?, ?, ?, ?, ?, 'application', 'leave_application', ?, ?, ?)`,
-      ).run(emp.id, type.id, seg.from, seg.to, -seg.days, app.id, `Leave #${app.id}`, now);
+    if (!app.comp_credit_id) {
+      for (const seg of segments) {
+        db.prepare(
+          `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
+           VALUES (?, ?, ?, ?, ?, 'application', 'leave_application', ?, ?, ?)`,
+        ).run(emp.id, type.id, seg.from, seg.to, -seg.days, app.id, `Leave #${app.id}`, now);
+      }
     }
     applyLeaveToAttendance(db, app, v.calc, emp, now);
     db.prepare(
       `UPDATE leave_applications SET status = 'Approved', decided_by = ?, decided_at = ?, decision_note = ?, approver_id = ?, updated_at = ? WHERE id = ?`,
     ).run(approverId, now, String(note).slice(0, 500), approverId, now, app.id);
-    audit(db, 'leave_application', app.id, 'approve', { by: approverId, days: app.total_days });
+    if (app.comp_credit_id) {
+      const used = db.prepare('UPDATE employee_comp_credits SET used_application_id = ?, used_at = ? WHERE id = ? AND used_application_id IS NULL').run(app.id, now, app.comp_credit_id);
+      if (!used.changes) throw conflict('This compensatory credit was already used');
+    }
+    audit(db, 'leave_application', app.id, 'approve', { by: approverId, days: app.total_days, compCreditId: app.comp_credit_id ?? null });
     const updated = getApplication(db, app.id);
     notifyEmployee(db, updated, 'Approved');
     return updated;
@@ -648,7 +661,7 @@ export function cancelLeave(db, clock, id, { note = '' } = {}) {
         `SELECT from_date, to_date, leaves FROM leave_ledger
          WHERE transaction_type = 'application' AND source_type = 'leave_application' AND source_id = ? ORDER BY id`,
       ).all(app.id);
-      const reversals = debits.length ? debits : [{ from_date: app.from_date, to_date: app.to_date, leaves: -app.total_days }];
+      const reversals = app.comp_credit_id ? [] : debits.length ? debits : [{ from_date: app.from_date, to_date: app.to_date, leaves: -app.total_days }];
       for (const d of reversals) {
         db.prepare(
           `INSERT INTO leave_ledger (employee_id, leave_type_id, from_date, to_date, leaves, transaction_type, source_type, source_id, remarks, created_at)
@@ -656,6 +669,9 @@ export function cancelLeave(db, clock, id, { note = '' } = {}) {
         ).run(app.employee_id, app.leave_type_id, d.from_date, d.to_date, -d.leaves, app.id, `Cancel leave #${app.id}`, now);
       }
       attendanceChanged = reverseLeaveAttendance(db, app.id, now);
+      if (app.comp_credit_id) {
+        db.prepare('UPDATE employee_comp_credits SET used_application_id = NULL, used_at = NULL WHERE id = ? AND used_application_id = ?').run(app.comp_credit_id, app.id);
+      }
     }
     db.prepare(`UPDATE leave_applications SET status = 'Cancelled', decision_note = ?, updated_at = ? WHERE id = ?`)
       .run(String(note).slice(0, 500), now, app.id);
