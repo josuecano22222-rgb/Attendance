@@ -10,6 +10,7 @@ const APP_TABLES = [
   'settings', 'departments', 'employees',
   'leave_types', 'leave_policies', 'leave_policy_rows', 'leave_policy_assignments', 'leave_allocations',
   'leave_applications', 'leave_block_list', 'leave_ledger', 'attendance', 'audit_log', 'notifications', 'employee_recurring_offs',
+  'employee_leave_entitlements', 'employee_leave_patterns', 'employee_comp_credits',
   'email_outbox', 'leave_type_employees', 'leave_type_departments',
 ];
 
@@ -50,8 +51,8 @@ describe('database reset (Settings → Database → Erase all data)', () => {
     assert.equal(settings.timezone, 'Europe/Amsterdam');
     assert.equal(settings.employee_series_next, '1');
 
-    // Schema untouched: still v6, and id sequences restart at 1.
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+    // Schema untouched: still v7, and id sequences restart at 1.
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
     for (const gone of ['branches', 'designations']) {
       assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(gone), undefined, `${gone} table is gone`);
     }

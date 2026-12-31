@@ -8,7 +8,7 @@ export async function pageLeaveList(m, q) {
   const card = (a) => `<div class="kcard" id="app-${a.id}">
     <div class="row" style="justify-content:space-between"><span class="t">${esc(empLabel(a))}</span>${chip(a.status)}</div>
     <div class="small"><span class="swatch" style="background:${esc(a.color)}"></span>${esc(pick(a.type_en, a.type_ar))} · <span class="num">${fmtDate(a.from_date)} → ${fmtDate(a.to_date)}</span></div>
-    <div class="small muted">${num(a.total_days)} ${esc(t('days'))}${a.half_day ? ` · ${esc(t('halfDay'))} ${fmtDate(a.half_day_date)}` : ''} · #${a.id}</div>
+    <div class="small muted">${num(a.total_days)} ${esc(t('days'))}${a.half_day ? ` · ${esc(t('halfDay'))} ${fmtDate(a.half_day_date)}` : ''}${a.comp_credit_id ? ` · <span class="chip st-ok">${esc(t('compCreditBadge'))}</span>` : ''} · #${a.id}</div>
     ${a.approver_name ? `<div class="small muted">${esc(t('approver'))}: ${esc(a.approver_name)}</div>` : ''}
     ${a.reason ? `<div class="small" style="margin-top:4px">${esc(a.reason)}</div>` : ''}
     <div class="acts">
@@ -75,16 +75,34 @@ export async function pageLeaveNew(m, q) {
         ${field(t('reason'), `<textarea name="reason" maxlength="500"></textarea>`)}
         ${field(t('approver'), `<select name="approverId" id="lap">${opts(S.meta.employees, 'id', (r) => empLabel(r), '', t('noApprover'))}</select>`)}
         <div id="aplock" class="small muted" hidden>${esc(t('assignedApproverOnly'))}</div>
+        <div id="compwrap" hidden>
+          ${field(t('useCompCreditLbl'), `<select name="compCreditId" id="lcomp"><option value="">${esc(t('compCreditNone'))}</option></select>`)}
+          <p class="small muted" id="compnote" hidden>${esc(t('compPaidNote'))}</p>
+        </div>
         <div class="row" style="justify-content:flex-end;align-items:center"><span id="lwhy" class="small muted" role="status"></span><button class="btn primary" type="submit" id="lsub" disabled>${esc(t('submit'))}</button></div>
       </form>
       <aside class="card" id="lsum" aria-live="polite"><h2>${esc(t('summaryCard'))}</h2><div class="muted">${esc(t('pickEmployee'))}</div></aside>
     </div>`;
   let selectedType = null;
+  let balancesCache = [];
+  let compCredits = [];
+  const presetComp = q.compCreditId ? Number(q.compCreditId) : null;
+  const renderTypes = () => {
+    const useComp = !!$('#lcomp')?.value;
+    $('#lt').innerHTML = `<option value="">${esc(t('selectLeaveType'))}</option>` + balancesCache.map((b) => {
+      const selectable = useComp ? b.eligible !== false : b.selectable;
+      return `<option value="${b.leaveTypeId}" ${selectable ? '' : 'disabled'}>${esc(pick(b.nameEn, b.nameAr))} — ${num(b.available)} ${esc(t('available'))}${selectable ? '' : ` (${esc(b.eligibilityError ?? b.maritalError ?? t('notEligible'))})`}</option>`;
+    }).join('');
+  };
   const loadAlloc = async () => {
     const id = $('#le').value;
     selectedType = null;
     const lt = $('#lt');
     lt.innerHTML = `<option value="">${esc(t('selectLeaveType'))}</option>`;
+    balancesCache = [];
+    compCredits = [];
+    $('#compwrap').hidden = true;
+    $('#lcomp').innerHTML = `<option value="">${esc(t('compCreditNone'))}</option>`;
     // D03: only the employee's assigned approver may be chosen.
     const empRow = S.meta.employees.find((x) => String(x.id) === String(id));
     const assignedApproverId = empRow?.leave_approver_id ?? '';
@@ -93,7 +111,16 @@ export async function pageLeaveNew(m, q) {
     $('#aplock').hidden = !assignedApproverId;
     if (!id) { $('#alloc').innerHTML = `<div class="muted">${esc(t('pickEmployee'))}</div>`; return refresh2(); }
     const balances = await get(`/employees/${id}/leave-summary`);
-    lt.innerHTML = `<option value="">${esc(t('selectLeaveType'))}</option>` + balances.map((b) => `<option value="${b.leaveTypeId}" ${b.selectable ? '' : 'disabled'}>${esc(pick(b.nameEn, b.nameAr))} — ${num(b.available)} ${esc(t('available'))}${b.selectable ? '' : ` (${esc(b.eligibilityError ?? b.maritalError ?? t('notEligible'))})`}</option>`).join('');
+    balancesCache = balances;
+    const settings = await get(`/employees/${id}/leave-settings`).catch(() => null);
+    compCredits = (settings?.credits ?? []).filter((c) => !c.used_application_id);
+    if (compCredits.length) {
+      const srcKey = { on_leave: 'compSourceOnLeave', on_planned: 'compSourceOnPlanned', on_dayoff: 'compSourceOnDayoff' };
+      $('#lcomp').innerHTML = `<option value="">${esc(t('compCreditNone'))}</option>` + compCredits.map((c) => `<option value="${c.id}">${num(c.days)} ${esc(t('days'))} · ${esc(fmtDate(c.earned_date))} · ${esc(t(srcKey[c.source] ?? 'compSourceOnLeave'))}</option>`).join('');
+      $('#compwrap').hidden = false;
+      if (presetComp && compCredits.some((c) => c.id === presetComp)) $('#lcomp').value = String(presetComp);
+    }
+    renderTypes();
     $('#alloc').innerHTML = `<div class="table-wrap" style="border:none"><table aria-label="${esc(t('leaveBalances'))}"><thead><tr><th>${esc(t('leaveTypeLbl'))}</th><th>${esc(t('total'))}</th><th>${esc(t('used'))}</th><th>${esc(t('expired'))}</th><th>${esc(t('pending'))}</th><th>${esc(t('available'))}</th></tr></thead><tbody>
       ${balances.map((b) => `<tr data-type="${b.leaveTypeId}" class="${b.selectable ? '' : 'dim'}" title="${esc(b.eligibilityError ?? b.maritalError ?? '')}"><td><span class="swatch" style="background:${esc(b.color)}"></span>${esc(pick(b.nameEn, b.nameAr))}</td><td class="num">${num(b.total)}</td><td class="num">${num(b.used)}</td><td class="num">${num(b.expired)}</td><td class="num">${num(b.pending)}</td><td class="num" style="font-weight:700;color:${b.available > 0 || b.isLwp ? 'var(--present)' : 'var(--absent)'}">${num(b.available)}</td></tr>`).join('')}
     </tbody></table></div><div class="small muted">${esc(t('leaveBalances'))}</div>${balances.some((b) => b.eligible === false) ? `<div class="small muted" style="margin-top:6px">${esc(t('maritalRestrictedNote'))}</div>` : ''}`;
@@ -105,6 +132,7 @@ export async function pageLeaveNew(m, q) {
     const v = formValues($('#lf'));
     const sum = $('#lsum');
     $('#hdwrap').hidden = !v.halfDay;
+    $('#compnote').hidden = !v.compCreditId;
     $('#lhd').required = !!v.halfDay;
     if (!v.employeeId || !v.leaveTypeId) {
       sum.innerHTML = `<h2>${esc(t('summaryCard'))}</h2><div class="muted">${esc(t('pickType'))}</div>`;
@@ -112,7 +140,7 @@ export async function pageLeaveNew(m, q) {
       $('#lwhy').textContent = !v.employeeId ? t('pickEmployee') : t('selectLeaveType');
       return;
     }
-    const body = { ...v, employeeId: Number(v.employeeId), leaveTypeId: Number(v.leaveTypeId), halfDayDate: v.halfDay ? v.halfDayDate : null, approverId: v.approverId ? Number(v.approverId) : null };
+    const body = { ...v, employeeId: Number(v.employeeId), leaveTypeId: Number(v.leaveTypeId), halfDayDate: v.halfDay ? v.halfDayDate : null, approverId: v.approverId ? Number(v.approverId) : null, compCreditId: v.compCreditId ? Number(v.compCreditId) : null };
     const r = await post('/leave-applications/validate', body);
     const counted = r.breakdown.filter((b) => b.value > 0).length;
     const chips = r.breakdown.map((b) => {
@@ -136,12 +164,13 @@ export async function pageLeaveNew(m, q) {
   };
   $('#le').addEventListener('change', loadAlloc);
   ['lfrom', 'lto', 'lhd', 'lhalf', 'lap'].forEach((id) => document.getElementById(id).addEventListener('change', refresh2));
+  $('#lcomp').addEventListener('change', () => { renderTypes(); refresh2(); });
   $('#lf').addEventListener('input', refresh2);
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
     try {
-      const r = await post('/leave-applications', { ...v, employeeId: Number(v.employeeId), leaveTypeId: Number(v.leaveTypeId), approverId: v.approverId ? Number(v.approverId) : null, halfDayDate: v.halfDay ? v.halfDayDate : null });
+      const r = await post('/leave-applications', { ...v, employeeId: Number(v.employeeId), leaveTypeId: Number(v.leaveTypeId), approverId: v.approverId ? Number(v.approverId) : null, halfDayDate: v.halfDay ? v.halfDayDate : null, compCreditId: v.compCreditId ? Number(v.compCreditId) : null });
       toast(`${t('submit')} ✓ #${r.application.id} · ${num(r.application.total_days)} ${t('days')}`);
       location.hash = '#/leave';
     } catch (err) { fail(err); }
